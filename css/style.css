@@ -695,6 +695,11 @@ body.has-scene .summon-conc { background: color-mix(in srgb, var(--panel) 72%, t
 .dm-death { margin-top: 6px; font-size: .85rem; color: var(--muted); }
 .dm-death .ds-s { color: var(--good); letter-spacing: 2px; }
 .dm-death .ds-f { color: var(--bad); letter-spacing: 2px; }
+.dm-slots { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; font-size: .8rem; color: var(--muted); }
+.dm-slots-h { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; }
+.dm-slot b { color: var(--text, inherit); font-size: .92rem; }
+.dm-slot.out { opacity: .55; }
+.dm-slot.out b { color: var(--bad); }
 .dm-lair { border-style: dashed; }
 .dm-lair .dm-init { display: inline-flex; align-items: center; justify-content: center; }
 .hb-badge { font-size: .66rem; font-weight: 600; color: var(--gold); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; vertical-align: middle; }

@@ -56,7 +56,14 @@ LINK.buildPayload = function (ch) {
 LINK.viewOf = function (ch) {
   let ac = null; try { ac = Calc.armorClass(ch); } catch (e) {}
   const f = ch.shape && ch.shape.active;
-  return { name: ch.name, ac, form: f ? { name: f.name, hpCur: f.hps ? f.hps[0] : null, hpMax: f.hpMax, ac: f.ac } : null };
+  // spell slots as this sheet counts them (class/level/overrides/homebrew) → [{l, max, used}] for levels that have slots
+  let slots = [], pact = null;
+  try { const s = Calc.spellSlots(ch); for (let i = 1; i <= 9; i++) if (s[i] && s[i].max > 0) slots.push({ l: i, max: s[i].max, used: s[i].used }); } catch (e) {}
+  try { const p = Calc.pactMagic(ch); if (p && p.max > 0) pact = { l: p.level, max: p.max, used: p.used }; } catch (e) {}
+  // the concentration spell's NAME (hand-added spells only live on this device, so the DM can't look them up)
+  const cid = ch.spells && ch.spells.concentratingOn;
+  let conc = null; if (cid) { try { const sp = typeof findSpell === "function" ? findSpell(ch, cid) : null; conc = (sp && sp.name) || "a spell"; } catch (e) { conc = "a spell"; } }
+  return { name: ch.name, ac, form: f ? { name: f.name, hpCur: f.hps ? f.hps[0] : null, hpMax: f.hpMax, ac: f.ac } : null, conc, slots, pact };
 };
 
 LINK.mergePayload = function (ch, payload) {
@@ -132,14 +139,14 @@ LINK.pull = async function (ch, { announce = false, force = false } = {}) {
 // sends anything still waiting.
 LINK.PUSH_GAP = 120000;
 LINK._pending = new Set();
-// What the DM (and teammates) see of a character: name, HP, temp HP, conditions, AC.
+// What the DM (and teammates) see of a character: name, HP, temp HP, conditions, AC, form, concentration, spell slots.
 // A change to any of these goes out within seconds instead of waiting for the 2-minute batch.
 LINK.FAST_WAIT = 4000;   // let a quick burst of taps (3× damage) settle into one upload
 LINK.FAST_GAP = 15000;   // …but never more than one fast upload per 15 s
 LINK._dmSent = {};       // charId -> dmSig at our last upload
 LINK.dmSig = function (ch) {
   const v = LINK.viewOf(ch), c = ch.combat || {};
-  return JSON.stringify([ch.name, c.hpCur, c.hpMax, c.hpTemp, (ch.conditions || []).map((x) => x.name || x), v.ac, v.form]);
+  return JSON.stringify([ch.name, c.hpCur, c.hpMax, c.hpTemp, (ch.conditions || []).map((x) => x.name || x), v.ac, v.form, v.conc, v.slots, v.pact]);
 };
 LINK.schedulePush = function (ch) {
   if (!ch || !ch.link || LINK._merging) return;
@@ -406,5 +413,5 @@ actions.partySendGo = async () => {
   const r = await GIFT.send(to, ch.name, { kind: "item", item: payload });
   if (!r || !r.ok) { toast("Couldn't reach the server."); return; }
   ch[it._list] = ch[it._list].filter((x) => x.id !== it.id); actions._sendItems = null;
-  Store.save(); renderParty(); render(); toast(`Sent ${it.name}.`);
+  Store.save(); renderParty(); render(); toast(`Sent ${esc(it.name)}.`);
 };

@@ -981,6 +981,16 @@ const DIFF_SAY = {
   High: "Could be deadly for one or more characters.",
   "Beyond High": "Over the High budget — very risky. Consider fewer monsters.",
 };
+
+// a linked player's spell slots LEFT per level, as their own sheet counts them: "1st 3/4 · 2nd 2/2 · Pact (3rd) 1/2"
+const DM_ORD = ["", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th"];
+function dmSlotsLine(cb) {
+  const parts = (cb.slots || []).map((x) => ({ lbl: DM_ORD[x.l] || x.l + "th", left: Math.max(0, x.max - x.used), max: x.max }));
+  if (cb.pact) parts.push({ lbl: `Pact (${DM_ORD[cb.pact.l] || cb.pact.l})`, left: Math.max(0, cb.pact.max - cb.pact.used), max: cb.pact.max });
+  if (!parts.length) return "";
+  return `<div class="dm-slots"><span class="dm-slots-h">Slots</span>${parts.map((x) => `<span class="dm-slot ${x.left ? "" : "out"}">${x.lbl} <b>${x.left}</b>/${x.max}</span>`).join("")}</div>`;
+}
+
 function dmDifficultyCard(monsters) {
   const d = dmDifficulty(monsters);
   const partyTxt = d.party.source === "none" ? "No party set" : d.party.source === "manual" ? `${d.party.levels.length} × level ${d.party.levels[0]}` : d.party.names.map((n, i) => `${esc(n)} ${d.party.levels[i]}`).join(", ");
@@ -1055,6 +1065,7 @@ function dmCombatantRow(a, cb) {
     </div>
     <div class="dm-cb-hp">${hpHtml}</div>
     ${cb.kind === "link" && cb.hps[0] <= 0 && cb.death ? `<div class="dm-death">${cb.death.succ >= 3 ? "<b>Stable</b>" : cb.death.fail >= 3 ? "<b>Dead</b>" : "Death saves"} <span class="ds-s">${"●".repeat(Math.min(3, cb.death.succ))}${"○".repeat(3 - Math.min(3, cb.death.succ))}</span> <span class="ds-f">${"●".repeat(Math.min(3, cb.death.fail))}${"○".repeat(3 - Math.min(3, cb.death.fail))}</span></div>` : ""}
+    ${cb.kind === "link" && dmOn("slots") ? dmSlotsLine(cb) : ""}
     ${cb.la || cb.lr ? `<div class="dm-legend">${dmPips(cb, "la", "Legendary")}${dmPips(cb, "lr", "Resist")}</div>` : ""}
     ${dmOn("conditions") ? `<div class="dm-conds">${conds.map((c) => `<button class="dm-cond" data-act="dmCondRemove" data-id="${esc(cb.id)}" data-name="${esc(c.name)}">${esc(c.name)}${dmOn("durations") && c.rounds ? ` ${c.rounds}r` : ""} ✕</button>`).join("")}<button class="dm-cond-add" data-act="dmCondOpen" data-id="${esc(cb.id)}">+ cond</button>${dmOn("conc") ? `<button class="dm-conc ${cb.conc ? "on" : ""}" data-act="dmConc" data-id="${esc(cb.id)}" title="concentrating">conc${cb.conc && cb.concSpell ? ` · ${esc(cb.concSpell)}` : ""}</button>` : ""}</div>` : ""}
   </div>`;

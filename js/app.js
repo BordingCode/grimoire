@@ -62,6 +62,7 @@ const DM_FEATURES = [
   { key: "undo", label: "Undo button", note: "revert the last HP change" },
   { key: "statblock", label: "Stat block on tap", note: "tap a monster for its full block" },
   { key: "ac", label: "Show AC", note: "display each combatant's armor class" },
+  { key: "slots", label: "Spell slots", note: "show linked players' spell slots left" },
 ];
 function dmOn(key) { return DM.settings[key] !== false; } // default on
 
@@ -372,7 +373,7 @@ const actions = {
     if (!isPool(r)) { if (r.used < r.max) r.used++; commit(); return; }
     amountPrompt(`Use ${r.name}`, `How many? (${r.max - r.used} left)`, (n) => {
       const take = Math.min(n, r.max - r.used); if (take <= 0) return;
-      r.used += take; commit(); toast(`${r.name}: used ${take} — ${r.max - r.used} left.`);
+      r.used += take; commit(); toast(`${esc(r.name)}: used ${take} — ${r.max - r.used} left.`);
     });
   },
   resRestore(el) {
@@ -563,7 +564,7 @@ const actions = {
     if (dice) amountPrompt(`Drink ${it.name}`, `Roll ${dice} and enter the total`, (n) => { if (n <= 0) { toast("Type the total you rolled — the potion wasn't used."); return; } consumeItem(ch, it); commit(); applyHeal(n); });
     else modal(`Drink ${it.name}?`, `<p>One will be used up${it.notes ? ` — ${esc(it.notes)}` : ""}.</p><div class="modal-btns"><button class="btn" data-act="closeModal">Cancel</button><button class="btn primary" data-act="drinkConfirm" data-id="${it.id}">Drink</button></div>`);
   },
-  drinkConfirm(el) { const ch = Store.active(); const it = (ch.inventory || []).find((x) => x.id === el.dataset.id); closeModal(); if (!it) return; consumeItem(ch, it); commit(); toast(`Drank ${it.name}.`); },
+  drinkConfirm(el) { const ch = Store.active(); const it = (ch.inventory || []).find((x) => x.id === el.dataset.id); closeModal(); if (!it) return; consumeItem(ch, it); commit(); toast(`Drank ${esc(it.name)}.`); },
 
   /* concentration */
   dropConc() { const ch = Store.active(); ch.spells.concentratingOn = null; commit(); },
@@ -1656,7 +1657,7 @@ actions.dmGiftView = async (el) => {
   const ch = Store.active(); const g = (ch.dmGifts || []).find((x) => x.id === el.dataset.gid); if (!g) return;
   let rec = null; try { rec = await Media.get(g.mediaId); } catch (e) {}
   if (!rec) { toast("Image not found on this device."); return; }
-  modal(`From ${esc(g.from || "your DM")}`, `<img class="media-full" src="${rec.data}" alt="">${g.caption ? `<p class="muted small">${esc(g.caption)}</p>` : ""}<div class="modal-btns"><button class="btn" data-act="closeModal">Close</button></div>`);
+  modal(`From ${g.from || "your DM"}`, `<img class="media-full" src="${rec.data}" alt="">${g.caption ? `<p class="muted small">${esc(g.caption)}</p>` : ""}<div class="modal-btns"><button class="btn" data-act="closeModal">Close</button></div>`);
 };
 actions.dmGiftDelete = (el) => {
   const gid = el.dataset.gid;
@@ -1871,7 +1872,7 @@ actions.summonAddDo = (el) => {
   const def = (Grimoire.summonLib || []).find((d) => d.name === el.dataset.name); if (!def) return;
   amountPrompt(`How many ${def.name}?`, "Count (e.g. 8 for Conjure Animals)", (n) => {
     const ch = Store.active(); if (!ch.summons) ch.summons = []; const c = Math.max(1, n || 1);
-    ch.summons.push(makeSummon(def, c)); markKnown(ch, def.name); commit(); toast(`Added ${c}× ${def.name}.`);
+    ch.summons.push(makeSummon(def, c)); markKnown(ch, def.name); commit(); toast(`Added ${c}× ${esc(def.name)}.`);
   });
 };
 actions.summonStep = (el) => { const s = activeSummon(el.dataset.id); if (!s) return; const i = +el.dataset.i; s.hps[i] = Math.max(0, Math.min(s.hpMax, s.hps[i] + (+el.dataset.d || 0))); commit(); };
@@ -2002,7 +2003,7 @@ actions.summonCustomSave = () => {
   if (an) atks.push({ name: an, atk: +$("#sc-atk").value || 0, damage: $("#sc-dmg").value.trim(), type: $("#sc-dtype").value.trim(), notes: "" });
   const ch = Store.active(); if (!ch.summons) ch.summons = [];
   ch.summons.push({ id: "sm" + Gx.uid(), name, ac: +$("#sc-ac").value || 10, speed: $("#sc-speed").value.trim(), attacks: atks, hpMax: hp, hps: Array(count).fill(hp), notes: $("#sc-notes").value.trim(), icon: actions._sumType || "", photo: null, conc: false });
-  markKnown(ch, name); actions._sumType = null; closeModal(); commit(); toast(`Added ${count}× ${name}.`);
+  markKnown(ch, name); actions._sumType = null; closeModal(); commit(); toast(`Added ${count}× ${esc(name)}.`);
 };
 actions.summonPhoto = (el) => {
   const id = el.dataset.id; closeModal();
@@ -2140,7 +2141,7 @@ actions.shapeInto = (el) => {
   ch.shape.active = form; shapeMarkKnown(ch, def.name);
   if (src === "wildshape") { const r = wildShapeRes(ch); if (r) r.used = Math.min(r.max, r.used + (S.cost ? S.cost(ch, def) : 1)); }
   ui.screen = "shape"; closeModal(); commit();
-  toast(`${S.banner || "Transformed"} into ${def.name}.`);
+  toast(`${S.banner || "Transformed"} into ${esc(def.name)}.`);
 };
 actions.shapeStep = (el) => { const f = shapeActive(Store.active()); if (!f) return; f.hps[0] = Math.max(0, Math.min(f.hpMax, f.hps[0] + (+el.dataset.d || 0))); commit(); };
 actions.shapeSetHp = () => { const f = shapeActive(Store.active()); if (!f) return; amountPrompt("Set form HP", "Current HP", (n) => { f.hps[0] = Math.max(0, Math.min(f.hpMax, n | 0)); commit(); }); };
@@ -2319,7 +2320,7 @@ actions.dmHomebrewSave = () => {
   };
   const i = DM.homebrew.findIndex((x) => x.id === h.id);
   if (i >= 0) DM.homebrew[i] = h; else DM.homebrew.push(h);
-  DM.syncHomebrew(); DM.save(); closeModal(); render(); toast(`${name} saved.`);
+  DM.syncHomebrew(); DM.save(); closeModal(); render(); toast(`${esc(name)} saved.`);
 };
 actions.dmHomebrewDelete = () => {
   const id = DM._hbEditId; const h = DM.homebrew.find((x) => x.id === id); if (!h) return;
@@ -2380,7 +2381,7 @@ actions.dmNewCampaignGo = () => {
 };
 actions.dmCampaignMenu = (el) => {
   const c = DM.campaigns.find((x) => x.id === el.dataset.id); if (!c) return;
-  modal(esc(c.name), `<div class="menu-list">
+  modal(c.name, `<div class="menu-list">
     <button class="btn ghost" data-act="dmOpenCampaign" data-id="${esc(c.id)}">Open this campaign</button>
     <button class="btn ghost" data-act="dmRenameCampaign" data-id="${esc(c.id)}">Rename</button>
     <button class="btn danger" data-act="dmDeleteCampaign" data-id="${esc(c.id)}">Delete campaign</button>
@@ -2479,14 +2480,14 @@ actions.dmAddChar = () => {
 };
 actions.dmAddSavedPlayer = async (el) => {
   const p = DM.players.find((x) => x.id === el.dataset.id); if (!p || !DM.active) return;
-  if (DM.active.combatants.some((c) => c.kind === "link" && c.linkCode && c.linkCode.toUpperCase() === p.code.toUpperCase())) { toast(`${p.name} is already in this fight.`); closeModal(); return; }
+  if (DM.active.combatants.some((c) => c.kind === "link" && c.linkCode && c.linkCode.toUpperCase() === p.code.toUpperCase())) { toast(`${esc(p.name)} is already in this fight.`); closeModal(); return; }
   toast("Fetching the player…");
   try {
     const snap = await LINK.fetchSnapshot(p.code);
     if (!snap) { toast("Nothing shared on that code yet — the player must link & sync once."); return; }
     DM.active.combatants.push(dmLinkCombatant(snap, p.code)); DM.save(); closeModal(); render();
     dmConnectToPlayer(p.code);
-    toast(`Added ${snap.name || p.name} — live.`);
+    toast(`Added ${esc((snap._view && snap._view.name) || snap.name || p.name)} — live.`);
   } catch (e) { toast("Couldn't reach the link server (offline?)."); }
 };
 // every roster player not already in the fight, with live HP/AC
@@ -2520,7 +2521,10 @@ function dmApplyLink(cb, p) {
   const nm = (p._view && p._view.name) || p.name; if (nm) cb.name = nm;
   cb.form = (p._view && p._view.form) || null; // Wild Shape / Polymorph form, shown on the card
   if (p.conditions) cb.conditions = p.conditions.map((c) => ({ name: c.name, rounds: c.rounds || null }));
-  if ("spells.concentratingOn" in p) { const id = p["spells.concentratingOn"]; cb.conc = !!id; cb.concSpell = id ? dmSpellName(id, p) : ""; }
+  const v = p._view || {};
+  if ("conc" in v) { cb.conc = !!v.conc; cb.concSpell = v.conc || ""; } // name from the player's own sheet (works for hand-added spells)
+  else if ("spells.concentratingOn" in p) { const id = p["spells.concentratingOn"]; cb.conc = !!id; cb.concSpell = id ? dmSpellName(id, p) : ""; } // older app versions
+  cb.slots = Array.isArray(v.slots) ? v.slots : null; cb.pact = v.pact || null;
   cb.death = p.combat && p.combat.death ? { succ: p.combat.death.succ || 0, fail: p.combat.death.fail || 0 } : null;
 }
 function dmSpellName(id, p) {
@@ -2547,12 +2551,12 @@ actions.dmAddLinkGo = async () => {
     if (!DM.players.some((x) => x.code.toUpperCase() === code.toUpperCase())) DM.players.push({ id: "pl" + Gx.uid(), name: p.name || "Player", code });
     DM.save(); closeModal(); render();
     dmConnectToPlayer(code); // also link them into the campaign party
-    toast(`Added ${p.name || "the player"} — live.`);
+    toast(`Added ${esc((p._view && p._view.name) || p.name || "the player")} — live.`);
   } catch (e) { toast("Couldn't reach the link server (offline?)."); }
 };
 actions.dmRefreshLink = async (el) => {
   const cb = dmFindCb(el.dataset.id); if (!cb || !cb.linkCode) return;
-  try { const p = await LINK.fetchSnapshot(cb.linkCode); if (!p) { toast("No data."); return; } dmApplyLink(cb, p); DM.save(); render(); toast(`${cb.name} refreshed.`); }
+  try { const p = await LINK.fetchSnapshot(cb.linkCode); if (!p) { toast("No data."); return; } dmApplyLink(cb, p); DM.save(); render(); toast(`${esc(cb.name)} refreshed.`); }
   catch (e) { toast("Couldn't reach the link server."); }
 };
 actions.dmSyncAll = async () => {
@@ -2598,7 +2602,7 @@ function dmGiftTarget(el) {
 }
 actions.dmGiveItem = (el) => {
   const t = dmGiftTarget(el); if (!t) return; actions._giveTo = t;
-  modal(`Give an item to ${esc(t.name)}`, `
+  modal(`Give an item to ${t.name}`, `
     <label class="fld"><span>Item name *</span><input id="gi-name" placeholder="Potion of Healing"></label>
     <label class="fld"><span>Notes / description</span><textarea id="gi-notes" rows="3" placeholder="what it does…"></textarea></label>
     <label class="fld"><span>Quantity</span><input id="gi-qty" type="number" min="1" value="1"></label>
@@ -2639,7 +2643,7 @@ actions.dmAddPlayerGo = async () => {
   } catch (e) { toast("Couldn't reach the link server — try again."); return; }
   DM.players.push({ id: "pl" + Gx.uid(), name, code }); DM.save(); closeModal(); render();
   dmConnectToPlayer(code); // pull them into the campaign party so they (and other players) all link up
-  toast(`${name} added to your roster.`);
+  toast(`${esc(name)} added to your roster.`);
 };
 /* ---- Campaign party (DM side): the DM is a member of the same auto-merging group as the players.
    The campaign's dmCode is the DM's personal code; connecting it to any player merges the whole
@@ -2685,7 +2689,7 @@ async function dmPartyAutoSync() {
 setInterval(() => { if (document.visibilityState === "visible" && ["dm", "dmRun"].includes(ui.screen) && typeof DM !== "undefined" && DM.cur()) dmPartyAutoSync(); }, 30000);
 actions.dmPlayerMenu = (el) => {
   const p = DM.players.find((x) => x.id === el.dataset.id); if (!p) return;
-  modal(esc(p.name), `<div class="menu-list">
+  modal(p.name, `<div class="menu-list">
     <h3 class="sec">Give to ${esc(p.name)}</h3>
     <button class="btn ghost" data-act="dmGiveItem" data-code="${esc(p.code)}" data-name="${esc(p.name)}">Give an item</button>
     <button class="btn ghost" data-act="dmGivePic" data-code="${esc(p.code)}" data-name="${esc(p.name)}">Give a picture</button>
@@ -2696,7 +2700,7 @@ actions.dmPlayerMenu = (el) => {
 };
 actions.dmPlayerRefresh = async (el) => {
   const p = DM.players.find((x) => x.id === el.dataset.id); if (!p) return;
-  try { const s = await LINK.fetchSnapshot(p.code); if (s && s.name) { p.name = s.name; DM.save(); render(); toast(`Updated to ${p.name}.`); } else toast("Nothing shared on that code yet."); }
+  try { const s = await LINK.fetchSnapshot(p.code); const nm = s && ((s._view && s._view.name) || s.name); if (nm) { p.name = nm; DM.save(); render(); toast(`Updated to ${esc(p.name)}.`); } else toast("Nothing shared on that code yet."); }
   catch (e) { toast("Couldn't reach the link server."); }
   closeModal();
 };
@@ -2752,7 +2756,7 @@ actions.dmCbMenu = (el) => {
 };
 actions.dmTemp = (el) => { const cb = dmFindCb(el.dataset.id); if (!cb) return; amountPrompt(`Temp HP — ${cb.name}`, "Temporary HP", (n) => { cb.hpTemp = Math.max(0, n | 0); DM.save(); render(); }); };
 actions.dmSetInit = (el) => { const cb = dmFindCb(el.dataset.id); if (!cb) return; amountPrompt(`Initiative — ${cb.name}`, "Initiative roll", (n) => { cb.init = n | 0; DM.save(); render(); }); };
-actions.dmDmg = (el) => { const cb = dmFindCb(el.dataset.id); const i = +el.dataset.i || 0; if (!cb) return; amountPrompt(`Damage — ${cb.name}`, "How much damage?", (n) => { n = Math.max(0, n | 0); if (!n) return; dmPushUndo(cb); let rem = n; if (i === 0 && cb.hpTemp) { const ft = Math.min(cb.hpTemp, rem); cb.hpTemp -= ft; rem -= ft; } cb.hps[i] = Math.max(0, cb.hps[i] - rem); if (cb.conc) toast(`${cb.name}: concentration check — DC ${Math.max(10, Math.floor(n / 2))}.`); DM.save(); render(); }); };
+actions.dmDmg = (el) => { const cb = dmFindCb(el.dataset.id); const i = +el.dataset.i || 0; if (!cb) return; amountPrompt(`Damage — ${cb.name}`, "How much damage?", (n) => { n = Math.max(0, n | 0); if (!n) return; dmPushUndo(cb); let rem = n; if (i === 0 && cb.hpTemp) { const ft = Math.min(cb.hpTemp, rem); cb.hpTemp -= ft; rem -= ft; } cb.hps[i] = Math.max(0, cb.hps[i] - rem); if (cb.conc) toast(`${esc(cb.name)}: concentration check — DC ${Math.max(10, Math.floor(n / 2))}.`); DM.save(); render(); }); };
 actions.dmHeal = (el) => { const cb = dmFindCb(el.dataset.id); const i = +el.dataset.i || 0; if (!cb) return; amountPrompt(`Heal — ${cb.name}`, "How much healing?", (n) => { dmPushUndo(cb); cb.hps[i] = Math.max(0, Math.min(cb.hpMax, cb.hps[i] + (n | 0))); DM.save(); render(); }); };
 actions.dmHpStep = (el) => { const cb = dmFindCb(el.dataset.id); const i = +el.dataset.i || 0; if (!cb) return; dmPushUndo(cb); cb.hps[i] = Math.max(0, Math.min(cb.hpMax, cb.hps[i] + (+el.dataset.d || 0))); DM.save(); render(); };
 actions.dmInstKill = (el) => { const cb = dmFindCb(el.dataset.id); if (!cb || cb.hps.length <= 1) return; cb.hps.splice(+el.dataset.i, 1); DM.save(); render(); };
