@@ -110,13 +110,29 @@ function applyTheme(ch) {
   // the Appearance accent picker (ch.accent) still overrides just the accent pair
   if (ch.accent && RULES.ACCENTS[ch.accent]) { p.accent = RULES.ACCENTS[ch.accent][0]; p.accent2 = RULES.ACCENTS[ch.accent][1]; }
   const set = (k, v) => root.style.setProperty(k, v);
+  // accent2 and gold are used as TEXT on the panels — nudge them until they're readable (WCAG 4.5:1)
+  // in this mode: accent pairs were picked for dark mode, so in light mode they came out pale on white
+  // (measured against bg-2, the most tinted surface they sit on — e.g. the tab bar)
+  if (mode === "light") p.accent = readableOn(p.accent, "#ffffff", 4.6); // white button text must read on it
+  p.accent2 = readableOn(p.accent2, p.bg2, 4.6); p.gold = readableOn(p.gold, p.bg2, 4.6); p.muted = readableOn(p.muted, p.bg2, 4.6);
   set("--bg", p.bg); set("--bg-2", p.bg2); set("--panel", p.panel); set("--panel-2", p.panel2);
   set("--ink", p.ink); set("--muted", p.muted); set("--line", p.line); set("--gold", p.gold);
   set("--accent", p.accent); set("--accent-2", p.accent2);
   set("--accent-soft", p.accent + "2b"); set("--accent-faint", p.accent + "14");
-  const c = p.accent.replace("#", "");
-  const lum = (0.299 * parseInt(c.slice(0, 2), 16) + 0.587 * parseInt(c.slice(2, 4), 16) + 0.114 * parseInt(c.slice(4, 6), 16)) / 255;
-  set("--on-accent", lum > 0.6 ? "#1c1430" : "#ffffff");
+  // text on accent-coloured buttons: whichever of white / dark ink reads better
+  set("--on-accent", contrastRatio("#ffffff", p.accent) >= contrastRatio("#1c1430", p.accent) ? "#ffffff" : "#1c1430");
+}
+// WCAG contrast helpers (hex colours)
+function hexRgb(h) { h = String(h || "").replace("#", ""); if (h.length === 3) h = h.split("").map((x) => x + x).join(""); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) || 0); }
+function relLum(h) { return hexRgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0); }
+function contrastRatio(a, b) { const x = relLum(a), y = relLum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+// darken (on a light background) or lighten (on a dark one) a colour in small steps until it reaches the target contrast
+function readableOn(fg, bg, target) {
+  if (!/^#?[0-9a-f]{3,6}$/i.test(String(fg || "")) || !/^#?[0-9a-f]{3,6}$/i.test(String(bg || ""))) return fg;
+  const toward = relLum(bg) > 0.4 ? 0 : 255; let c = hexRgb(fg);
+  const hex = (v) => "#" + v.map((x) => Math.round(x).toString(16).padStart(2, "0")).join("");
+  for (let i = 0; i < 20 && contrastRatio(hex(c), bg) < target; i++) c = c.map((x) => x + (toward - x) * 0.12);
+  return hex(c);
 }
 /* the illustrated class "world" behind the sheet — on for a character in dark mode
    (unless they switched it off); cleared on home/light so those stay clean & readable */
@@ -248,7 +264,14 @@ const actions = {
     const up = hpAfter(ch, prev, Math.max(0, prev - next)); commit(); if (next < prev && up) maybeConcentration(ch, prev - next); },
   death(el) { const ch = Store.active(); const t = el.dataset.t, i = +el.dataset.i; const cur = ch.combat.death[t]; ch.combat.death[t] = cur > i ? i : i + 1; commit(); },
 
-  shortRest() { const ch = Store.active(); ch.combat.reactionUsed = false; ch.combat.shieldSpell = false; const p = Calc.pactMagic(ch); if (p) ch.spells.pact.used = 0; (ch.resources || []).forEach((r) => { if (r.resetOn === "short") r.used = 0; else if (r.regain) r.used = Math.max(0, r.used - r.regain); }); commit(); toast(`Short rest — ${p ? "pact slots & " : ""}short-rest trackers restored. Spend hit dice to heal.`); },
+  // rests act at once (no "are you sure?") — so each one can be undone, in case of a stray tap mid-fight
+  restUndo() {
+    const u = actions._restUndo, ch = Store.active(); actions._restUndo = null;
+    if (!u || !ch || ch.id !== u.id) { closeModal(); toast("Nothing to undo."); return; }
+    closeModal(); const old = JSON.parse(u.json); for (const k of Object.keys(ch)) delete ch[k]; Object.assign(ch, old);
+    commit(); if (window.LINK) LINK.schedulePush(ch); $("#toast") && ($("#toast").className = ""); toast(`${u.kind} undone.`);
+  },
+  shortRest() { const ch = Store.active(); actions._restUndo = { id: ch.id, json: JSON.stringify(ch), kind: "Short rest" }; ch.combat.reactionUsed = false; ch.combat.shieldSpell = false; const p = Calc.pactMagic(ch); if (p) ch.spells.pact.used = 0; (ch.resources || []).forEach((r) => { if (r.resetOn === "short") r.used = 0; else if (r.regain) r.used = Math.max(0, r.used - r.regain); }); commit(); toast(`Short rest — ${p ? "pact slots & " : ""}short-rest trackers restored. Spend hit dice to heal. <button class="toast-btn" data-act="restUndo">Undo</button>`, 6000); },
   spendHitDie() {
     const ch = Store.active(); const c = ch.combat;
     const left = hitDiceLeft(ch);
@@ -260,6 +283,7 @@ const actions = {
   hitDiePick(el) { closeModal(); spendHitDieManual(+el.dataset.die); },
   longRest() {
     const ch = Store.active(); const c = ch.combat;
+    actions._restUndo = { id: ch.id, json: JSON.stringify(ch), kind: "Long rest" };
     const before = {
       hpCur: c.hpCur, hpMax: Calc.maxHP(ch),
       death: { ...c.death },
@@ -304,7 +328,7 @@ const actions = {
     modal("Long rest", `
       <p>Eight hours pass. ${ch.name ? esc(ch.name) : "Your character"} wakes rested.</p>
       <ul class="lvl-sum">${lines.map((l) => `<li>${l}</li>`).join("")}</ul>
-      <div class="modal-btns"><button class="btn primary" data-act="closeModal">Done</button></div>`,
+      <div class="modal-btns"><button class="btn ghost" data-act="restUndo">Undo rest</button><button class="btn primary" data-act="closeModal">Done</button></div>`,
       () => render());
   },
 

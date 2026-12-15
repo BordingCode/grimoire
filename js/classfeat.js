@@ -203,10 +203,13 @@ function applyChecklist() {
     else ch.resources.push({ id: Gx.uid(), name: r.t.name, max, used: 0, ...rs, note: r.book.note || "", auto: r.t.key, ...(r.t.pool ? { pool: true } : {}), ...(r.t.key === "druid.wildshape" ? { wildshape: true } : {}) });
     n++;
   });
+  const added = {}; // the class tables list some features at several levels (Cleric "Domain Spells" at 1 and 3) — merge them into one
   document.querySelectorAll("#modal .cl-row[data-ft]").forEach((row) => {
     if (!row.querySelector(".cl-on").checked) return;
     const r = st.rows.features[+row.dataset.ft];
-    ch.features.push({ id: Gx.uid(), name: r.f.n, desc: mdPlain(r.f.d), bonuses: [], adv: [], src: r.src }); n++;
+    const key = String(r.f.n || "").trim().toLowerCase(), desc = mdPlain(r.f.d);
+    if (added[key]) { if (desc && !added[key].desc.includes(desc)) added[key].desc += (added[key].desc ? "\n\n" : "") + desc; return; }
+    const f = { id: Gx.uid(), name: r.f.n, desc, bonuses: [], adv: [], src: r.src }; ch.features.push(f); added[key] = f; n++;
   });
   n += applyOwnRows(ch);
   actions._cl = null;

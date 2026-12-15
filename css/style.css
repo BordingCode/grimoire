@@ -20,6 +20,7 @@
   --bg: #f3f0fa; --bg-2: #eae4f6; --panel: #ffffff; --panel-2: #f1edf8;
   --ink: #241a36; --muted: #6c6385; --line: #e0d8ef; --gold: #b5871a;
   --warn: #b35400; --link: #4b2fc4;
+  --good: #1f7a44; --bad: #c2283c; /* darker than the dark-mode pair so they read as text on white */
 }
 
 a { color: var(--link); }
@@ -576,6 +577,7 @@ input[type=checkbox] { width: auto; }
 /* toast */
 #toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 10px); transform: translateX(-50%) translateY(-20px); /* top: never covers bottom sheets / buttons */ background: var(--panel-2); border: 1px solid var(--accent); color: var(--ink); padding: 12px 18px; border-radius: 12px; max-width: 90%; opacity: 0; pointer-events: none; transition: .25s; z-index: 30; font-size: .9rem; text-align: center; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+#toast.show:has(.toast-btn) { pointer-events: auto; } /* a toast with an Undo button must be tappable */
 .toast-btn { background: var(--accent); color: var(--on-accent); border: none; border-radius: 8px; padding: 5px 14px; margin-left: 10px; font-weight: 700; cursor: pointer; }
 
 /* ---- "content floats over art": frost the panels when a scene is active ---- */
