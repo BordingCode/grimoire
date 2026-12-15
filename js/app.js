@@ -2791,11 +2791,32 @@ actions.dmAddCustom = () => {
     <div class="modal-btns"><button class="btn primary" data-act="dmAddCustomGo">Add</button></div>`, () => $("#dmc-name").focus());
 };
 actions.dmAddCustomGo = () => { const n = ($("#dmc-name").value || "").trim(); if (!n) { toast("Name required."); return; } DM.active.combatants.push(dmCustomCombatant(n, +$("#dmc-hp").value, +$("#dmc-ac").value)); DM.save(); closeModal(); render(); };
+// "Remove from combat": ask first, then a toast with Undo puts them back exactly as they were
 actions.dmRemoveCb = (el) => {
-  const id = el.dataset.id, a = DM.active;
+  const cb = dmFindCb(el.dataset.id); if (!cb) return;
+  const hp = cb.hps.length > 1 ? `${cb.hps.filter((h) => h > 0).length} of ${cb.hps.length} standing` : `${Math.max(0, cb.hps[0])}/${cb.hpMax} HP`;
+  modal("Remove from combat?", `<p>Remove <b>${esc(cb.name)}</b> (${hp}) from this fight?</p><p class="muted small">You can undo it right after.</p>
+    <div class="modal-btns"><button class="btn" data-act="closeModal">Cancel</button><button class="btn danger" data-act="dmRemoveCbGo" data-id="${esc(cb.id)}">Remove</button></div>`);
+};
+actions.dmRemoveCbGo = (el) => {
+  const id = el.dataset.id, a = DM.active; if (!a) return;
+  const idx = a.combatants.findIndex((c) => c.id === id); if (idx < 0) { closeModal(); return; }
+  const before = { turnId: a.turnId, round: a.round };
   // removing whoever's turn it is passes the turn on (it used to reset the round counter to 1)
   if (a.turnId === id) { const nx = dmStep(a, 1, id); if (nx) { if (nx.wrap) a.round = (a.round || 1) + 1; a.turnId = nx.id; } else a.turnId = null; }
-  a.combatants = a.combatants.filter((c) => c.id !== id); DM.save(); closeModal(); render();
+  const [gone] = a.combatants.splice(idx, 1);
+  DM._removed = { fight: a, cb: gone, idx, before, after: { turnId: a.turnId, round: a.round } };
+  DM.save(); closeModal(); render();
+  toast(`Removed ${esc(gone.name)}. <button class="toast-btn" data-act="dmRemoveUndo">Undo</button>`, 8000);
+};
+actions.dmRemoveUndo = () => {
+  const r = DM._removed, a = DM.active; DM._removed = null;
+  const t = $("#toast"); if (t) t.className = "";
+  if (!r || !a || r.fight !== a || a.combatants.some((c) => c.id === r.cb.id)) { toast("Nothing to undo."); return; }
+  a.combatants.splice(Math.min(r.idx, a.combatants.length), 0, r.cb);
+  // give the turn back too, unless the fight has moved on since
+  if (a.turnId === r.after.turnId && a.round === r.after.round) { a.turnId = r.before.turnId; a.round = r.before.round; }
+  DM.save(); render(); toast(`${esc(r.cb.name)} is back in the fight.`);
 };
 /* the next (dir 1) or previous (-1) combatant whose turn it is. Defeated monsters and custom foes are
    skipped (they're out of the fight); player characters at 0 HP keep their turn for death saves.
