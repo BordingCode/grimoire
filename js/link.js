@@ -90,7 +90,7 @@ LINK.push = async function (ch) {
       method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: body.length < 60000,
     });
     const data = await r.json();
-    if (data.version) { ch.link.lastPulledVersion = data.version; ch.link.lastPushedAt = data.updatedAt; Store.save(); }
+    if (data.version) { ch.link.lastPulledVersion = data.version; ch.link.lastPushedAt = data.updatedAt; ch.link.viewSent = 1; Store.save(); }
     return data;
   } catch (e) { console.warn("link push failed", e); }
 };
@@ -99,7 +99,10 @@ LINK.push = async function (ch) {
 LINK.fetchSnapshot = async function (code) {
   const r = await fetch(`${LINK.WORKER}/link/${encodeURIComponent(code)}?since=0`);
   const data = await r.json();
-  return (data && data.payload) ? data.payload : null;
+  if (!data || !data.payload) return null;
+  // who saved it last — the DM's last-resort name for a player whose app predates _view
+  if (data.updatedBy) Object.defineProperty(data.payload, "_by", { value: String(data.updatedBy), enumerable: false });
+  return data.payload;
 };
 
 // force: take the link's copy no matter what (joining, or "Pull now"). Without it (automatic pulls on
@@ -170,13 +173,17 @@ LINK.dirty = function (ch) {
   return !!ch.updatedAt && (!seen || ch.updatedAt > seen);
 };
 
+// a sheet that last uploaded from an app older than v95 has no _view on the link, so the DM and
+// teammates can't see its name/AC when identity sharing is off. Upload once — but only right after a
+// successful pull, so this device holds the newest copy and can't overwrite the other player's edits.
+LINK.sendViewOnce = (ch) => (data) => { if (data && ch && ch.link && !ch.link.viewSent) LINK.schedulePush(ch); };
 LINK.afterBoot = function () {
   // assume the link already holds what's on this device, so only a real HP/AC/condition change counts as "fast"
   for (const c of Store.characters) if (c.link) LINK._dmSent[c.id] = LINK.dmSig(c);
   const ch = Store.active && Store.active();
-  if (ch && ch.link) LINK.pull(ch);
+  if (ch && ch.link) LINK.pull(ch).then(LINK.sendViewOnce(ch));
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") { const c = Store.active(); if (c && c.link) LINK.pull(c); }
+    if (document.visibilityState === "visible") { const c = Store.active(); if (c && c.link) LINK.pull(c).then(LINK.sendViewOnce(c)); }
     else if (LINK._pending.size) LINK.flushPush();
   });
   window.addEventListener("pagehide", () => { if (LINK._pending.size) LINK.flushPush(); });

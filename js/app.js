@@ -2562,7 +2562,7 @@ actions.dmAddSavedPlayer = async (el) => {
     if (!snap) { toast("Nothing shared on that code yet — the player must link & sync once."); return; }
     DM.active.combatants.push(dmLinkCombatant(snap, p.code)); DM.save(); closeModal(); render();
     dmConnectToPlayer(p.code);
-    toast(`Added ${esc((snap._view && snap._view.name) || snap.name || p.name)} — live.`);
+    toast(`Added ${esc(dmLinkName(snap, p.code) || p.name)} — live.`);
   } catch (e) { toast("Couldn't reach the link server (offline?)."); }
 };
 // every roster player not already in the fight, with live HP/AC
@@ -2589,11 +2589,19 @@ function dmComputeAC(p) {
 }
 // "yzd3nrv3" / "YZD3 NRV3" → "YZD3-NRV3"; null if it isn't a link code
 function normLinkCode(s) { const c = String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); return c.length === 8 ? c.slice(0, 4) + "-" + c.slice(4) : null; }
+// a linked player's name: their own sheet's (_view), else the shared name, else what the campaign roster
+// knows (the party server has it), else who last saved the link — never just "Player" if we can help it
+function dmLinkName(p, code) {
+  const v = (p && p._view && p._view.name) || (p && p.name); if (v) return v;
+  const n = normLinkCode(code), r = n && (DM.players || []).find((x) => normLinkCode(x.code) === n);
+  if (r && r.name && r.name !== "Player") return r.name;
+  return (p && p._by) || null;
+}
 function dmApplyLink(cb, p) {
   cb._snap = JSON.stringify(p); // what the player's sheet said when we last applied it (see dmLivePoll)
   if (p.combat) { cb.hpMax = p.combat.hpMax || cb.hpMax; cb.hps = [p.combat.hpCur != null ? p.combat.hpCur : cb.hps[0]]; cb.hpTemp = p.combat.hpTemp || 0; }
   const ac = dmComputeAC(p); if (ac) cb.ac = ac;
-  const nm = (p._view && p._view.name) || p.name; if (nm) cb.name = nm;
+  const nm = dmLinkName(p, cb.linkCode); if (nm) cb.name = nm;
   cb.form = (p._view && p._view.form) || null; // Wild Shape / Polymorph form, shown on the card
   if (p.conditions) cb.conditions = p.conditions.map((c) => ({ name: c.name, rounds: c.rounds || null }));
   const v = p._view || {};
@@ -2607,7 +2615,7 @@ function dmSpellName(id, p) {
   const s = all.find((x) => x.id === id); return s ? s.name : "a spell";
 }
 function dmLinkCombatant(p, code) {
-  const cb = { id: "cb" + Gx.uid(), name: p.name || "Player", kind: "link", ref: null, linkCode: code, ac: 10, hpMax: (p.combat && p.combat.hpMax) || 10, hps: [(p.combat && p.combat.hpCur != null) ? p.combat.hpCur : ((p.combat && p.combat.hpMax) || 10)], hpTemp: 0, init: null, conditions: [], conc: false, icon: "" };
+  const cb = { id: "cb" + Gx.uid(), name: dmLinkName(p, code) || "Player", kind: "link", ref: null, linkCode: code, ac: 10, hpMax: (p.combat && p.combat.hpMax) || 10, hps: [(p.combat && p.combat.hpCur != null) ? p.combat.hpCur : ((p.combat && p.combat.hpMax) || 10)], hpTemp: 0, init: null, conditions: [], conc: false, icon: "" };
   dmApplyLink(cb, p); return cb;
 }
 actions.dmAddLink = () => {
@@ -2623,7 +2631,9 @@ actions.dmAddLinkGo = async () => {
     const p = await LINK.fetchSnapshot(code);
     if (!p) { toast("Nothing shared on that code yet — the player must link & sync once."); return; }
     DM.active.combatants.push(dmLinkCombatant(p, code));
-    if (!DM.players.some((x) => x.code.toUpperCase() === code.toUpperCase())) DM.players.push({ id: "pl" + Gx.uid(), name: p.name || "Player", code });
+    const known = DM.players.find((x) => normLinkCode(x.code) === code), nm = dmLinkName(p, code);
+    if (!known) DM.players.push({ id: "pl" + Gx.uid(), name: nm || "Player", code });
+    else if (nm && known.name === "Player") known.name = nm;
     DM.save(); closeModal(); render();
     dmConnectToPlayer(code); // also link them into the campaign party
     toast(`Added ${esc((p._view && p._view.name) || p.name || "the player")} — live.`);
@@ -2714,7 +2724,7 @@ actions.dmAddPlayerGo = async () => {
   try {
     const p = await LINK.fetchSnapshot(code);
     if (!p) { toast("No character is shared on that code — check it, or ask the player to link & sync once."); return; }
-    if (p.name) name = p.name;
+    name = dmLinkName(p, code) || name;
   } catch (e) { toast("Couldn't reach the link server — try again."); return; }
   DM.players.push({ id: "pl" + Gx.uid(), name, code }); DM.save(); closeModal(); render();
   dmConnectToPlayer(code); // pull them into the campaign party so they (and other players) all link up
@@ -2775,7 +2785,7 @@ actions.dmPlayerMenu = (el) => {
 };
 actions.dmPlayerRefresh = async (el) => {
   const p = DM.players.find((x) => x.id === el.dataset.id); if (!p) return;
-  try { const s = await LINK.fetchSnapshot(p.code); const nm = s && ((s._view && s._view.name) || s.name); if (nm) { p.name = nm; DM.save(); render(); toast(`Updated to ${esc(p.name)}.`); } else toast("Nothing shared on that code yet."); }
+  try { const s = await LINK.fetchSnapshot(p.code); const nm = s && dmLinkName(s, p.code); if (!s) toast("Nothing shared on that code yet."); else if (nm) { p.name = nm; DM.save(); render(); toast(`Updated to ${esc(p.name)}.`); } else toast("Their sheet doesn't share a name yet — it will once they open the app."); }
   catch (e) { toast("Couldn't reach the link server."); }
   closeModal();
 };
