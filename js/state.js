@@ -109,6 +109,11 @@ async function importCharacter(obj) {
   const media = Array.isArray(obj._media) ? obj._media : [];
   const ch = JSON.parse(JSON.stringify(obj));
   delete ch._media;
+  // if the same character (same id) is still on this device, the copy gets its own identity:
+  // two sheets pushing to one link code would overwrite each other
+  const twin = obj.id && Store.characters.some((c) => c.id === obj.id);
+  if (twin) { delete ch.link; delete ch.party; ch.name = (ch.name || "Character") + " (copy)"; }
+  importCharacter.wasCopy = !!twin;
   ch.id = uid();
   ch.importedAt = nowStamp();
   Store.add(ch);

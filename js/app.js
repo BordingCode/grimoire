@@ -74,7 +74,7 @@ async function loadSpells() {
     fetch("data/summons.json?v=86").then((r) => r.json()).catch(() => []),
     fetch("data/creature-index.json?v=44").then((r) => r.json()).catch(() => []),
   ]);
-  Grimoire.summonLib = sl || [];        // bundled SRD creature stat library (full stats)
+  Grimoire.summonLib = mergeCreatureForms(sl || []); // bundled SRD creature stat library (full stats); shapechangers = one entry with forms
   Grimoire.creatureIndex = ci || [];    // non-SRD creature names -> greyed look-up stubs in the picker
   // The bundled SRD data is missing class tags for Paladin (and Artificer), and lists
   // only one class on many spells. Merge in the fuller class lists from the index so
@@ -547,8 +547,9 @@ const actions = {
   addWeapon() { weaponForm(null); },
   weaponOpen(el) {
     const ch = Store.active(); const i = +el.dataset.i; const w = ch.weapons[i];
-    const wAtkBon = Calc.featBonus(ch, "weaponAttack"), wDmgBon = Calc.featBonus(ch, "weaponDamage");
+    const wAtkBon = Calc.featBonus(ch, "weaponAttack");
     const atk = (w.atk !== "" && w.atk != null) ? +w.atk + wAtkBon : null;
+    const wDmgBon = atk != null ? Calc.featBonus(ch, "weaponDamage") : 0; // no to-hit = extra damage row, not a weapon attack
     modal(w.name, `
       <p class="muted small">${w.damage ? esc(w.damage) + (wDmgBon ? " " + sign(wDmgBon) : "") + (w.damageType ? " " + esc(w.damageType) : "") + " damage" : "no damage set"}${w.notes ? " · " + esc(w.notes) : ""}${(wAtkBon || wDmgBon) ? ` <span class="feat-incl">(incl. features)</span>` : ""}</p>
       <div class="cast-box">
@@ -764,7 +765,7 @@ const actions = {
   },
   async deleteChar() { const ch = Store.active(); if (confirm(`Delete ${ch.name}? This can't be undone (export first to keep a copy).`)) { if (window.Media) { try { for (const m of await Media.forChar(ch.id)) { try { await Media.del(m.id); } catch (e) {} } } catch (e) {} } Store.remove(ch.id); closeModal(); ui.screen = "home"; render(); } },
 
-  importFile() { const inp = document.createElement("input"); inp.type = "file"; inp.accept = "application/json,.json"; inp.onchange = () => { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { try { await importCharacter(JSON.parse(r.result)); ui.screen = "sheet"; ui.tab = "stats"; ui.spellFilter.list = defaultSpellList(Store.active()); render(); const f = importCharacter.lastMediaFailed || 0; toast(f ? `Imported, but ${f} picture${f === 1 ? "" : "s"} couldn't be saved (storage full).` : "Character imported."); } catch (e) { toast("Couldn't read that file."); } }; r.readAsText(f); }; inp.click(); },
+  importFile() { const inp = document.createElement("input"); inp.type = "file"; inp.accept = "application/json,.json"; inp.onchange = () => { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { try { await importCharacter(JSON.parse(r.result)); ui.screen = "sheet"; ui.tab = "stats"; ui.spellFilter.list = defaultSpellList(Store.active()); render(); const f = importCharacter.lastMediaFailed || 0; toast(f ? `Imported, but ${f} picture${f === 1 ? "" : "s"} couldn't be saved (storage full).` : importCharacter.wasCopy ? "That character is already here — imported as a separate copy (not linked)." : "Character imported.", importCharacter.wasCopy ? 4500 : undefined); } catch (e) { toast("Couldn't read that file."); } }; r.readAsText(f); }; inp.click(); },
 
   closeModal() { closeModal(); },
 };
@@ -1783,9 +1784,47 @@ function openDrawPad(onSave) {
 /* ===================================================================== */
 /*  SUMMONS — per-character; SRD library + custom; HP management in/out of combat */
 /* ===================================================================== */
+/* shapechangers (werebear, werewolf, vampire…) come in the SRD as one stat block per form
+   ("Werebear, Bear Form"). Like D&D Beyond, they become ONE creature with a form switch: the forms
+   share hit points, and switching swaps AC, speed, attacks, actions etc. Old names keep working
+   through Grimoire.formAlias (saved summons, encounters, favourites). */
+const FORM_DEFAULTS = ["Human", "Vampire"];
+function mergeCreatureForms(lib) {
+  const groups = new Map(), out = [];
+  Grimoire.formAlias = {};
+  for (const d of lib) {
+    const m = /^(.*), (\w+) Form$/.exec(d.name || "");
+    if (!m) { out.push(d); continue; }
+    if (!groups.has(m[1])) { groups.set(m[1], []); out.push({ _formGroup: m[1] }); }
+    groups.get(m[1]).push({ key: m[2], def: d });
+    Grimoire.formAlias[d.name.toLowerCase()] = { name: m[1], form: m[2] };
+  }
+  return out.map((d) => {
+    if (!d._formGroup) return d;
+    const forms = groups.get(d._formGroup).sort((a, b) => (FORM_DEFAULTS.includes(b.key) - FORM_DEFAULTS.includes(a.key)) || a.key.localeCompare(b.key));
+    return { ...forms[0].def, name: d._formGroup, forms, formDefault: forms[0].key };
+  });
+}
+// a creature's stat block in one of its forms (or the def itself if it has no forms)
+function creatureInForm(def, form) {
+  if (!def || !def.forms) return def;
+  const f = def.forms.find((x) => x.key === form) || def.forms[0];
+  return { ...f.def, name: def.name, forms: def.forms, formDefault: def.formDefault, form: f.key };
+}
+// old per-form name ("Werebear, Bear Form") → { name: "Werebear", form: "Bear" }, else null
+function formAliasOf(name) { return (Grimoire.formAlias || {})[String(name || "").toLowerCase()] || null; }
+// set a summon / DM combatant to another form: same HP, new AC/speed/attacks
+function applyCreatureForm(x, def, form) {
+  const f = creatureInForm(def, form); if (!f) return;
+  x.form = f.form; x.ref = def.name; x.ac = f.ac;
+  if (/, \w+ Form$/.test(x.name || "")) x.name = def.name;
+  if ("speed" in x) x.speed = f.speed || "";
+  if ("attacks" in x) x.attacks = JSON.parse(JSON.stringify(f.attacks || [])).map((a) => x._thrallDmg ? { ...a, damage: adjustDamage(a.damage, x._thrallDmg) } : a);
+}
 function activeSummon(id) { const ch = Store.active(); return ch && (ch.summons || []).find((s) => s.id === id); }
 function makeSummon(def, count) {
-  return { id: "sm" + Gx.uid(), name: def.name, ref: def.name, ac: def.ac, speed: def.speed || "", attacks: JSON.parse(JSON.stringify(def.attacks || [])), hpMax: def.hp, hd: def.hd || null, hps: Array(Math.max(1, count | 0)).fill(def.hp), notes: def.notes || "", icon: def.icon || "", photo: null, conc: false };
+  const fd = def.forms ? creatureInForm(def, def.formDefault) : def;
+  return { id: "sm" + Gx.uid(), name: def.name, ref: def.name, ...(def.forms ? { form: fd.form } : {}), ac: fd.ac, speed: fd.speed || "", attacks: JSON.parse(JSON.stringify(fd.attacks || [])), hpMax: def.hp, hd: def.hd || null, hps: Array(Math.max(1, count | 0)).fill(def.hp), notes: def.notes || "", icon: def.icon || "", photo: null, conc: false };
 }
 // adjust a damage string's flat modifier by delta (e.g. Undead Thralls +PB to damage)
 function adjustDamage(dmg, delta) {
@@ -1809,14 +1848,16 @@ function summonCandidates() {
   return [...lib.map((d) => ({ d, stub: false })), ...idx.filter((d) => !have.has(d.name.toLowerCase())).map((d) => ({ d, stub: true }))];
 }
 function creatureFind(name) {
+  const al = formAliasOf(name); if (al) name = al.name;
   const nl = (name || "").toLowerCase();
   return (Grimoire.summonLib || []).find((d) => d.name.toLowerCase() === nl)
     || (Grimoire.creatureIndex || []).find((d) => d.name.toLowerCase() === nl) || null;
 }
 function summonLibRows(ch) {
   const p = ui.sumPick;
-  const fav = new Set((ch.summonFav || []).map((s) => s.toLowerCase()));
-  const known = new Set((ch.summonKnown || []).map((s) => s.toLowerCase()));
+  const canon = (s) => ((formAliasOf(s) || {}).name || s).toLowerCase(); // old per-form names count for the merged creature
+  const fav = new Set((ch.summonFav || []).map(canon));
+  const known = new Set((ch.summonKnown || []).map(canon));
   let items = summonCandidates();
   if (p.tab === "fav") items = items.filter(({ d }) => fav.has(d.name.toLowerCase()));
   else if (p.tab === "known") items = items.filter(({ d }) => known.has(d.name.toLowerCase()));
@@ -2189,8 +2230,9 @@ function revertShape(ch, carry) {
 /* ===================================================================== */
 /*  DM MODE — saved encounters + live initiative/combat tracker          */
 /* ===================================================================== */
-function dmCreatureCombatant(def, count) {
-  return dmLegendInit({ id: "cb" + Gx.uid(), name: def.name, kind: "monster", ref: def.name, ac: def.ac, hpMax: def.hp, hps: Array(Math.max(1, count | 0)).fill(def.hp), hpTemp: 0, init: null, conditions: [], conc: false, icon: def.type || def.icon || "" });
+function dmCreatureCombatant(def, count, form) {
+  const fd = def.forms ? creatureInForm(def, form || def.formDefault) : def;
+  return dmLegendInit({ id: "cb" + Gx.uid(), name: def.name, kind: "monster", ref: def.name, ...(def.forms ? { form: fd.form } : {}), ac: fd.ac, hpMax: def.hp, hps: Array(Math.max(1, count | 0)).fill(def.hp), hpTemp: 0, init: null, conditions: [], conc: false, icon: def.type || def.icon || "" });
 }
 // legendary actions (3 per round, back at the start of its turn) and Legendary Resistance (n/day)
 function dmLegendInit(cb) {
@@ -2207,7 +2249,7 @@ function dmCharCombatant(ch) {
   return { id: "cb" + Gx.uid(), name: ch.name, kind: "char", ref: null, ac: Calc.armorClass(ch), hpMax: max, hps: [ch.combat ? ch.combat.hpCur : max], hpTemp: ch.combat ? (ch.combat.hpTemp || 0) : 0, init: null, conditions: [], conc: false, icon: "" };
 }
 function dmCustomCombatant(name, hp, ac) { hp = Math.max(1, hp | 0); return { id: "cb" + Gx.uid(), name: name || "Combatant", kind: "custom", ref: null, ac: (ac | 0) || 10, hpMax: hp, hps: [hp], hpTemp: 0, init: null, conditions: [], conc: false, icon: "" }; }
-function dmInstantiate(enc) { const cbs = []; (enc.monsters || []).forEach((m) => { const def = creatureFind(m.name); if (def && (Grimoire.summonLib || []).some((d) => d.name === def.name)) cbs.push(dmCreatureCombatant(def, m.count || 1)); }); return cbs; }
+function dmInstantiate(enc) { const cbs = []; (enc.monsters || []).forEach((m) => { const def = creatureFind(m.name); if (def && (Grimoire.summonLib || []).some((d) => d.name === def.name)) cbs.push(dmCreatureCombatant(def, m.count || 1, (formAliasOf(m.name) || {}).form)); }); return cbs; }
 // initiative order; the lair loses ties (it acts on 20 after anyone who rolled 20)
 function dmSorted(a) { return (a.combatants || []).slice().sort((x, y) => (y.init ?? -999) - (x.init ?? -999) || (x.kind === "lair") - (y.kind === "lair") || x.name.localeCompare(y.name)); }
 function dmCbDown(cb) { return cb.hps.every((h) => h <= 0); }
@@ -2352,8 +2394,10 @@ actions.dmHomebrewDelete = () => {
 };
 // start a homebrew monster from an SRD one (reskins, tougher variants)
 actions.dmHomebrewCopy = (el) => {
-  const def = creatureFind(el.dataset.name); if (!def) return;
-  DM._hbDraft = { ...JSON.parse(JSON.stringify(def)), id: "", name: def.name + " (variant)", homebrew: undefined, source: undefined };
+  let def = creatureFind(el.dataset.name); if (!def) return;
+  def = creatureInForm(def, el.dataset.form); // a shapechanger: copy the form being shown, as a plain stat block
+  const draft = JSON.parse(JSON.stringify(def)); delete draft.forms; delete draft.formDefault; delete draft.form;
+  DM._hbDraft = { ...draft, id: "", name: def.name + (def.form ? ` (${def.form} form, variant)` : " (variant)"), homebrew: undefined, source: undefined };
   actions.dmHomebrewEdit();
 };
 
@@ -2486,8 +2530,15 @@ actions.dmPickAdd = (el) => {
 };
 
 /* --- running combat --- */
-actions.dmRunEncounter = (el) => { const e = DM.encounters.find((x) => x.id === el.dataset.id); if (!e) return; DM.active = { name: e.name || "Encounter", round: 0, turnId: null, combatants: dmInstantiate(e), _undo: null }; DM.save(); ui.screen = "dmRun"; render(); };
-actions.dmQuickFight = () => { DM.active = { name: "Quick fight", round: 0, turnId: null, combatants: [], _undo: null }; DM.save(); ui.screen = "dmRun"; render(); };
+// starting a new fight replaces the one in progress — ask first if there is one worth keeping
+function dmStartFight(make) {
+  const go = () => { DM.active = make(); DM.save(); ui.screen = "dmRun"; render(); };
+  const a = DM.active;
+  if (a && a.combatants && a.combatants.length) confirmDelete(`A fight is still going (${a.name} · round ${a.round || 1} · ${a.combatants.length} in play). Starting a new one ends it.`, go, "End it & start new");
+  else go();
+}
+actions.dmRunEncounter = (el) => { const e = DM.encounters.find((x) => x.id === el.dataset.id); if (!e) return; dmStartFight(() => ({ name: e.name || "Encounter", round: 0, turnId: null, combatants: dmInstantiate(e), _undo: null })); };
+actions.dmQuickFight = () => { dmStartFight(() => ({ name: "Quick fight", round: 0, turnId: null, combatants: [], _undo: null })); };
 actions.dmResume = () => { ui.screen = "dmRun"; render(); };
 actions.dmRunBack = () => { ui.screen = "dm"; render(); };
 actions.dmEndCombat = () => { confirmDelete("End this combat? The tracker is cleared.", () => { DM.active = null; DM.save(); ui.screen = "dm"; render(); }, "End combat"); };
@@ -2795,8 +2846,10 @@ actions.dmUndo = () => {
   a._redos.push(dmRestoreSnap(a, snap.list ? snap : { list: [snap] }));
   DM.save(); render();
 };
+actions.dmForm = (el) => { const cb = dmFindCb(el.dataset.id); if (!cb) return; const def = creatureFind(cb.ref || cb.name); if (!def || !def.forms) return; applyCreatureForm(cb, def, el.dataset.form); DM.save(); render(); };
+actions.summonForm = (el) => { const s = activeSummon(el.dataset.id); if (!s) return; const def = creatureFind(s.ref || s.name); if (!def || !def.forms) return; applyCreatureForm(s, def, el.dataset.form); commit(); if (window.LINK) LINK.schedulePush(Store.active()); };
 actions.dmConc = (el) => { const cb = dmFindCb(el.dataset.id); if (cb) { cb.conc = !cb.conc; DM.save(); render(); } };
-actions.dmStat = (el) => { const cb = dmFindCb(el.dataset.id); if (!cb || cb.kind !== "monster") return; const def = creatureDef({ ref: cb.ref }); modal(def.name, `<p class="sp-line">${def.cr && def.cr !== "—" ? "CR " + esc(def.cr) + " · " : ""}${esc(def.type || "")}</p><div class="stat-top"><span>AC <b>${def.ac}</b></span><span>HP <b>${def.hp}</b></span><span>${esc(def.speed || "")}</span></div>${statBlockBody(def, null)}<div class="modal-btns"><button class="btn ghost" data-act="dmHomebrewCopy" data-name="${esc(def.name)}">Copy as homebrew</button><button class="btn" data-act="closeModal">Close</button></div>`); };
+actions.dmStat = (el) => { const cb = dmFindCb(el.dataset.id); if (!cb || cb.kind !== "monster") return; const def = creatureDef({ ref: cb.ref, form: cb.form }); modal(def.name + (def.form ? ` — ${def.form} form` : ""), `<p class="sp-line">${def.cr && def.cr !== "—" ? "CR " + esc(def.cr) + " · " : ""}${esc(def.type || "")}</p><div class="stat-top"><span>AC <b>${def.ac}</b></span><span>HP <b>${def.hp}</b></span><span>${esc(def.speed || "")}</span></div>${statBlockBody(def, null)}<div class="modal-btns"><button class="btn ghost" data-act="dmHomebrewCopy" data-name="${esc(def.name)}" data-form="${esc(def.form || "")}">Copy as homebrew</button><button class="btn" data-act="closeModal">Close</button></div>`); };
 /* conditions on a combatant (with optional round timer) */
 actions.dmCondOpen = (el) => {
   const id = el.dataset.id;

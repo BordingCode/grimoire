@@ -766,3 +766,8 @@ body.has-scene .summon-conc { background: color-mix(in srgb, var(--panel) 72%, t
 .big-stat.over b { color: var(--gold); }
 .spell-warn { margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--gold); color: var(--ink); font-size: .85rem; background: color-mix(in srgb, var(--gold) 12%, var(--panel)); }
 .cl-all { display: flex; gap: 8px; margin: 4px 0 8px; }
+
+/* shapechanger form switch (Werebear: Human | Bear | Hybrid) on summon + DM cards */
+.form-switch { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.form-chip { font: inherit; font-size: .8rem; padding: 5px 12px; min-height: 32px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+.form-chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }

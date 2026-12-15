@@ -1,6 +1,6 @@
 /* Grimoire service worker — offline-first cache.
    Bump CACHE when any cached file changes, or phones serve stale copies. */
-const CACHE = "grimoire-v97";
+const CACHE = "grimoire-v98";
 const ASSETS = [
   "./",
   "./index.html",

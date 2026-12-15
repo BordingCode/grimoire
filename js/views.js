@@ -364,9 +364,10 @@ function tabCombat(ch) {
         <button data-act="resRestore" data-id="${r.id}">+</button>
       </div>
     </div>`).join("");
-  const wAtkBon = Calc.featBonus(ch, "weaponAttack"), wDmgBon = Calc.featBonus(ch, "weaponDamage");
+  const wAtkBon = Calc.featBonus(ch, "weaponAttack"), wDmgAll = Calc.featBonus(ch, "weaponDamage");
   const weapons = (ch.weapons || []).map((w, i) => {
     const atk = (w.atk !== "" && w.atk != null) ? +w.atk + wAtkBon : null;
+    const wDmgBon = atk != null ? wDmgAll : 0; // no to-hit = extra damage (e.g. Divine Smite), not a weapon attack
     return `<div class="weapon" ${ui.reorder ? `data-sortid="${esc(w.id)}"` : ""}>${handle()}
       <button class="weapon-main" data-act="weaponOpen" data-i="${i}">
         <span class="wpn-info"><span class="wpn-name">${esc(w.name)}</span>
@@ -707,7 +708,16 @@ function viewSession(ch) {
 const CREATURE_TYPES = new Set(["beast", "undead", "elemental", "fey", "fiend", "dragon", "construct", "monstrosity", "plant", "ooze", "aberration", "celestial", "giant", "humanoid"]);
 function creatureIcon(type) { return `<img class="type-ic" src="icons/types/${CREATURE_TYPES.has(type) ? type : "beast"}.svg" alt="" aria-hidden="true">`; }
 /* resolve a summon instance to its full bundled stat block (by ref name) */
-function creatureDef(s) { return (Grimoire.summonLib || []).find((d) => d.name === (s.ref || s.name)) || s; }
+function creatureDef(s) {
+  const al = formAliasOf(s.ref || s.name); const ref = al ? al.name : (s.ref || s.name);
+  const d = (Grimoire.summonLib || []).find((x) => x.name === ref);
+  return d ? creatureInForm(d, s.form || (al && al.form) || d.formDefault) : s;
+}
+// the Human | Bear | Hybrid switch on a shapechanger's card (act = summonForm / dmForm)
+function formSwitch(def, cur, act, id) {
+  if (!def || !def.forms) return "";
+  return `<div class="form-switch" role="group" aria-label="Form">${def.forms.map((f) => `<button class="form-chip ${f.key === cur ? "on" : ""}" data-act="${act}" data-id="${esc(id)}" data-form="${esc(f.key)}" aria-pressed="${f.key === cur}">${esc(f.key)}</button>`).join("")}</div>`;
+}
 function creatureHasDetail(def) { return !!(def && (def.abilities || (def.traits && def.traits.length) || (def.actions && def.actions.length) || (def.reactions && def.reactions.length) || def.senses)); }
 /* the full stat-block body (abilities, defences, traits/actions/reactions) — shared by
    the inline summon-card detail panel and the pop-up stat-block modal */
@@ -716,8 +726,9 @@ function statBlockBody(def, s, own) {
   const ab = def.abilities && own ? { ...def.abilities, int: own.abilities.int, wis: own.abilities.wis, cha: own.abilities.cha } : def.abilities;
   const abLine = ab ? `<div class="stat-abis">${["str", "dex", "con", "int", "wis", "cha"].map((k) => `<div${own && /int|wis|cha/.test(k) ? ' class="own" title="your own score"' : ""}><b>${k.toUpperCase()}</b><span>${ab[k]} (${sign(Calc.mod(ab[k]))})</span></div>`).join("")}</div>${own ? `<p class="muted small">INT, WIS and CHA are your own — Wild Shape keeps your mind.</p>` : ""}` : "";
   const row = (label, val) => val ? `<p class="stat-row"><b>${label}</b> ${esc(val)}</p>` : "";
+  const formsLine = def.forms ? `<p class="stat-row"><b>Forms</b> ${def.forms.map((f) => `${esc(f.key)}${f.key === def.form ? " (shown)" : ""}: AC ${f.def.ac}, ${esc(f.def.speed || "")}`).join(" · ")} — same hit points in every form.</p>` : "";
   const blocks = (title, arr) => (arr && arr.length) ? `<h4 class="stat-sec">${title}</h4>${arr.map((a) => `<p class="stat-block-item"><b>${esc(a.name)}.</b> ${esc(a.desc)}</p>`).join("")}` : "";
-  return `${abLine}
+  return `${formsLine}${abLine}
     ${row("Saving Throws", def.saves)}
     ${row("Skills", def.skills)}
     ${row("Damage Resistances", def.resist)}
@@ -758,6 +769,7 @@ function summonCard(ch, s) {
       </div>
       <button class="opt-btn" data-act="summonOptions" data-id="${esc(s.id)}">⋯</button>
     </div>
+    ${def.forms ? formSwitch(def, def.form, "summonForm", s.id) : ""}
     ${atks ? `<div class="sm-atks">${atks}</div>` : ""}
     ${s.notes ? `<div class="sm-notes muted">${esc(s.notes)}</div>` : ""}
     ${hasDetail ? `<button class="sm-detail-toggle" data-act="summonToggle" data-id="${esc(s.id)}">${open ? "▾ Hide stat block" : "▸ Show stat block & actions"}</button>` : ""}
@@ -1035,6 +1047,7 @@ function dmPips(cb, pool, label) {
   const p = cb[pool]; if (!p) return "";
   return `<span class="dm-pips"><span class="muted small">${label}</span>${Array.from({ length: p.max }, (_, i) => `<button class="dm-pip ${i < p.left ? "on" : ""}" data-act="dmPip" data-id="${esc(cb.id)}" data-pool="${pool}" data-i="${i}" aria-label="${label} ${i + 1}"></button>`).join("")}</span>`;
 }
+function dmFormDef(cb) { const d = creatureFind(cb.ref || cb.name); if (d && d.forms && !cb.form) { const al = formAliasOf(cb.ref || cb.name); cb.form = (al && al.form) || d.formDefault; } return d && d.forms ? d : null; }
 function dmCombatantRow(a, cb) {
   const isTurn = a.turnId === cb.id;
   if (cb.kind === "lair") return `<div class="dm-cb dm-lair ${isTurn ? "on" : ""}"><div class="dm-cb-head"><span class="dm-init">20</span><span class="dm-cb-name">Lair action <span class="muted small">— loses ties</span></span><button class="opt-btn" data-act="dmLairToggle" title="remove lair actions">✕</button></div></div>`;
@@ -1063,6 +1076,7 @@ function dmCombatantRow(a, cb) {
       ${dmOn("ac") ? `<span class="dm-ac">AC ${cb.ac}</span>` : ""}
       <button class="opt-btn" data-act="dmCbMenu" data-id="${esc(cb.id)}">⋯</button>
     </div>
+    ${cb.kind === "monster" ? formSwitch(dmFormDef(cb), cb.form, "dmForm", cb.id) : ""}
     <div class="dm-cb-hp">${hpHtml}</div>
     ${cb.kind === "link" && cb.hps[0] <= 0 && cb.death ? `<div class="dm-death">${cb.death.succ >= 3 ? "<b>Stable</b>" : cb.death.fail >= 3 ? "<b>Dead</b>" : "Death saves"} <span class="ds-s">${"●".repeat(Math.min(3, cb.death.succ))}${"○".repeat(3 - Math.min(3, cb.death.succ))}</span> <span class="ds-f">${"●".repeat(Math.min(3, cb.death.fail))}${"○".repeat(3 - Math.min(3, cb.death.fail))}</span></div>` : ""}
     ${cb.kind === "link" && dmOn("slots") ? dmSlotsLine(cb) : ""}
