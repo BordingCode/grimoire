@@ -2376,6 +2376,7 @@ actions.dmNewCampaign = () => {
 actions.dmNewCampaignGo = () => {
   const name = ($("#dmc-cname") ? $("#dmc-cname").value : "").trim() || "My campaign";
   const c = DM.newCampaign(name); c.edition = $("#dmc-ed") ? $("#dmc-ed").value : "2014"; DM.campaigns.push(c); DM.currentId = c.id; DM.save(); closeModal(); ui.screen = "dm"; render();
+  dmPartyAutoSync(); // register the party code as the DM's straight away (else players who join first see a nameless "Adventurer")
 };
 actions.dmCampaignMenu = (el) => {
   const c = DM.campaigns.find((x) => x.id === el.dataset.id); if (!c) return;
@@ -2507,6 +2508,7 @@ actions.dmAddCharGo = (el) => { const c = Store.characters.find((x) => x.id === 
 /* live link-pull: a player who uses the app shares their link code; the tracker pulls
    their real HP/AC (and conditions) and can refresh anytime — read-only, never pushes back */
 function dmComputeAC(p) {
+  if (p && p._view && p._view.ac != null) return p._view.ac; // the player's own sheet's AC (exact, whatever they share)
   try { if (!p.abilities || !p.combat) return null; return Calc.armorClass({ combat: p.combat, abilities: p.abilities, inventory: p.inventory || [], features: p.features || [], overrides: p.overrides || {}, cls: p.cls || "", multiclass: p.multiclass || [], level: p.level || 1, edition: p.edition || "2014" }); } catch (e) { return null; }
 }
 // "yzd3nrv3" / "YZD3 NRV3" → "YZD3-NRV3"; null if it isn't a link code
@@ -2515,7 +2517,8 @@ function dmApplyLink(cb, p) {
   cb._snap = JSON.stringify(p); // what the player's sheet said when we last applied it (see dmLivePoll)
   if (p.combat) { cb.hpMax = p.combat.hpMax || cb.hpMax; cb.hps = [p.combat.hpCur != null ? p.combat.hpCur : cb.hps[0]]; cb.hpTemp = p.combat.hpTemp || 0; }
   const ac = dmComputeAC(p); if (ac) cb.ac = ac;
-  if (p.name) cb.name = p.name;
+  const nm = (p._view && p._view.name) || p.name; if (nm) cb.name = nm;
+  cb.form = (p._view && p._view.form) || null; // Wild Shape / Polymorph form, shown on the card
   if (p.conditions) cb.conditions = p.conditions.map((c) => ({ name: c.name, rounds: c.rounds || null }));
   if ("spells.concentratingOn" in p) { const id = p["spells.concentratingOn"]; cb.conc = !!id; cb.concSpell = id ? dmSpellName(id, p) : ""; }
   cb.death = p.combat && p.combat.death ? { succ: p.combat.death.succ || 0, fail: p.combat.death.fail || 0 } : null;
@@ -2670,8 +2673,16 @@ actions.dmPartySync = async () => {
 // quietly pull party members when the DM opens a campaign (no toast)
 async function dmPartyAutoSync() {
   const camp = DM.cur(); if (!camp || !window.GROUP) return;
-  try { const r = await GROUP.req({ op: "sync", code: dmGroupCode(camp), name: "DM · " + camp.name, role: "dm" }); if (r && r.members && dmMergePartyMembers(camp, r.members)) render(); } catch (e) {}
+  try {
+    const r = await GROUP.req({ op: "sync", code: dmGroupCode(camp), name: "DM · " + camp.name, role: "dm" });
+    if (r && r.members && dmMergePartyMembers(camp, r.members)) {
+      const busy = $("#modal") || (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName));
+      if (!busy) render();
+    }
+  } catch (e) {}
 }
+// players who join the party show up on the DM's roster by themselves (sync on an existing code is a read — no saves used)
+setInterval(() => { if (document.visibilityState === "visible" && ["dm", "dmRun"].includes(ui.screen) && typeof DM !== "undefined" && DM.cur()) dmPartyAutoSync(); }, 30000);
 actions.dmPlayerMenu = (el) => {
   const p = DM.players.find((x) => x.id === el.dataset.id); if (!p) return;
   modal(esc(p.name), `<div class="menu-list">

@@ -1048,7 +1048,7 @@ function dmCombatantRow(a, cb) {
   return `<div class="dm-cb ${isTurn ? "on" : ""} ${gone ? "dead" : ""} ${down && !gone ? "dying" : ""}">
     <div class="dm-cb-head">
       <button class="dm-init" data-act="dmSetInit" data-id="${esc(cb.id)}" title="set initiative">${cb.init == null ? "—" : cb.init}</button>
-      <button class="dm-cb-name" ${canStat ? `data-act="dmStat" data-id="${esc(cb.id)}"` : "disabled"}>${esc(cb.name)}${group ? ` ×${cb.hps.filter((h) => h > 0).length}` : ""}${cb.kind === "link" ? ` <em class="dm-live">live</em>` : ""}${bloodied ? ` <em class="dm-bloodied">bloodied</em>` : ""}</button>
+      <button class="dm-cb-name" ${canStat ? `data-act="dmStat" data-id="${esc(cb.id)}"` : "disabled"}>${esc(cb.name)}${group ? ` ×${cb.hps.filter((h) => h > 0).length}` : ""}${cb.kind === "link" ? ` <em class="dm-live">live</em>` : ""}${cb.kind === "link" && cb.form ? ` <em class="dm-form">as ${esc(cb.form.name)} ${cb.form.hpCur != null ? cb.form.hpCur : "?"}/${cb.form.hpMax}${cb.form.ac ? " · AC " + cb.form.ac : ""}</em>` : ""}${bloodied ? ` <em class="dm-bloodied">bloodied</em>` : ""}</button>
       ${cb.kind === "link" ? `<button class="dm-refresh" data-act="dmRefreshLink" data-id="${esc(cb.id)}" title="refresh from link">↻</button>` : ""}
       ${dmOn("ac") ? `<span class="dm-ac">AC ${cb.ac}</span>` : ""}
       <button class="opt-btn" data-act="dmCbMenu" data-id="${esc(cb.id)}">⋯</button>

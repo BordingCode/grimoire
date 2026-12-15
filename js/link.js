@@ -46,7 +46,17 @@ LINK.buildPayload = function (ch) {
     if (!groups[g]) return;
     (LINK.GROUPS[g] || []).forEach((path) => { out[path] = JSON.parse(JSON.stringify(getPath(ch, path) ?? null)); });
   });
+  out._view = LINK.viewOf(ch); // read-only summary for teammates & the DM (never merged into a linked sheet)
   return out;
+};
+// What teammates and the DM show: the AC exactly as this player's own sheet works it out (armor,
+// shield, items, features, overrides, Shield spell…), the name, and any Wild Shape/Polymorph form.
+// Sent with every upload regardless of which link groups are shared — re-computing AC on another
+// device from partial data gave wrong numbers (or none) when "mental" sharing was off.
+LINK.viewOf = function (ch) {
+  let ac = null; try { ac = Calc.armorClass(ch); } catch (e) {}
+  const f = ch.shape && ch.shape.active;
+  return { name: ch.name, ac, form: f ? { name: f.name, hpCur: f.hps ? f.hps[0] : null, hpMax: f.hpMax, ac: f.ac } : null };
 };
 
 LINK.mergePayload = function (ch, payload) {
@@ -128,9 +138,8 @@ LINK.FAST_WAIT = 4000;   // let a quick burst of taps (3× damage) settle into o
 LINK.FAST_GAP = 15000;   // …but never more than one fast upload per 15 s
 LINK._dmSent = {};       // charId -> dmSig at our last upload
 LINK.dmSig = function (ch) {
-  let ac = null; try { ac = Calc.armorClass(ch); } catch (e) {}
-  const c = ch.combat || {};
-  return JSON.stringify([ch.name, c.hpCur, c.hpMax, c.hpTemp, (ch.conditions || []).map((x) => x.name || x), ac]);
+  const v = LINK.viewOf(ch), c = ch.combat || {};
+  return JSON.stringify([ch.name, c.hpCur, c.hpMax, c.hpTemp, (ch.conditions || []).map((x) => x.name || x), v.ac, v.form]);
 };
 LINK.schedulePush = function (ch) {
   if (!ch || !ch.link || LINK._merging) return;
@@ -242,21 +251,40 @@ const GROUP = {
     if (LINK.dirty(ch)) LINK.schedulePush(ch); // publish only if something changed (uploads cost free-tier saves)
     const r = await GROUP.req({ op: "sync", code, name: ch.name, role: "player" });
     if (r && r.members) { ch.party.roster = r.members; Store.save(); }
-    if (Store.activeId === ch.id && document.querySelector("#modal .party-list")) { await partyRefreshLive(ch); renderParty(); }
+    if (Store.activeId === ch.id && document.querySelector("#modal .party-list")) { await partyRefreshLive(ch); partyUpdateList(ch); }
     return r;
   },
   async connect(ch, otherCode) {
     const code = GROUP.ensureLink(ch);
     if (!ch.party) ch.party = { in: true, roster: [] };
     const r = await GROUP.req({ op: "connect", code, name: ch.name, role: "player", withCode: otherCode });
-    if (r && r.members) { ch.party.roster = r.members; Store.save(); }
+    if (r && r.members) { ch.party.roster = r.members; Store.save(); LINK.schedulePush(ch); } // publish my HP/AC once on joining, so the party sees me straight away
     return r;
+  },
+  // read-only check: did a teammate (or the DM) connect using MY code? Then I'm in their party too.
+  async peek(ch) {
+    if (!ch || ch.party || !ch.link || !ch.link.code) return false;
+    const r = await GROUP.req({ op: "peek", code: ch.link.code });
+    const members = (r && r.members) || [];
+    if (members.length < 2 || ch.party) return false;
+    ch.party = { in: true, roster: members }; Store.save();
+    LINK.schedulePush(ch); // publish my HP/AC once on joining, so the party sees me straight away
+    await GROUP.sync(ch); // registers my name, publishes my HP if needed
+    const other = members.find((m) => m.code !== ch.link.code && m.name);
+    if (Store.activeId === ch.id) {
+      toast(`${esc((other && other.name) || "A teammate")} connected — you're in their party now.`);
+      if (document.querySelector("#modal #party-join") && !document.querySelector("#modal .party-list")) renderParty(); // swap the "join" screen for the party list
+    }
+    return true;
   },
   async leave(ch) { if (ch.link) await GROUP.req({ op: "leave", code: ch.link.code }); delete ch.party; Store.save(); },
   afterBoot() {
-    const ch = Store.active && Store.active(); if (ch && ch.party) GROUP.sync(ch);
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { const c = Store.active(); if (c && c.party) GROUP.sync(c); } });
-    setInterval(() => { const c = Store.active(); if (c && c.party && document.visibilityState === "visible") GROUP.sync(c); }, 45000);
+    const tick = (c) => { if (!c) return; if (c.party) GROUP.sync(c); else if (c.link) GROUP.peek(c); };
+    tick(Store.active && Store.active());
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") tick(Store.active()); });
+    setInterval(() => { if (document.visibilityState === "visible") tick(Store.active()); }, 45000);
+    // while the party screen is open, keep teammates' HP fresh (reads only — no saves used)
+    setInterval(async () => { const c = Store.active(); if (c && c.party && document.visibilityState === "visible" && document.querySelector("#modal .party-list")) { await partyRefreshLive(c); partyUpdateList(c); } }, 10000);
   },
 };
 window.GROUP = GROUP;
@@ -268,7 +296,7 @@ async function partyRefreshLive(ch) {
     if (mem.role === "dm" || mem.code === me) return;
     try {
       const snap = await LINK.fetchSnapshot(mem.code);
-      if (snap) { const c = snap.combat || {}; _partyLive[mem.code] = { name: snap.name, hpCur: c.hpCur, hpMax: c.hpMax, hpTemp: c.hpTemp, conditions: snap.conditions || [], ac: (typeof dmComputeAC === "function" ? dmComputeAC(snap) : null) }; }
+      if (snap) { const c = snap.combat || {}, v = snap._view || {}; _partyLive[mem.code] = { name: v.name || snap.name, hpCur: c.hpCur, hpMax: c.hpMax, hpTemp: c.hpTemp, conditions: snap.conditions || [], form: v.form || null, ac: (typeof dmComputeAC === "function" ? dmComputeAC(snap) : null) }; }
     } catch (e) {}
   }));
 }
@@ -316,17 +344,8 @@ function renderParty() {
       <div class="join-row"><input id="party-join" placeholder="CODE e.g. ABCD-2345" maxlength="9"><button class="btn primary" data-act="partyConnectGo">Connect</button></div>`);
     return;
   }
-  const roster = ch.party.roster || [];
-  const others = roster.filter((mem) => mem.code !== myCode);
-  const players = others.filter((m) => m.role !== "dm");
-  const dm = others.find((m) => m.role === "dm");
-  const rows = others.length ? others.map((mem) => {
-    if (mem.role === "dm") return `<div class="party-row"><span class="party-name">${esc(mem.name || "DM")}</span><span class="party-hp muted">DM</span></div>`;
-    const L = _partyLive[mem.code];
-    const hp = L && L.hpMax != null ? `${L.hpCur != null ? L.hpCur : "?"}/${L.hpMax}${L.hpTemp ? " +" + L.hpTemp : ""} HP${L.ac ? " · AC " + L.ac : ""}` : "—";
-    const conds = L && L.conditions && L.conditions.length ? `<div class="party-cond muted small">${L.conditions.map((c) => esc(c.name || c)).join(", ")}</div>` : "";
-    return `<div class="party-row"><span class="party-name">${esc(mem.name || (L && L.name) || "Adventurer")}${conds}</span><span class="party-hp">${hp}</span></div>`;
-  }).join("") : `<p class="muted small">Just you so far — share your code or connect to a teammate.</p>`;
+  const players = (ch.party.roster || []).filter((mem) => mem.code !== myCode && mem.role !== "dm");
+  const rows = partyRowsHtml(ch);
   modal("Campaign party", `
     <div class="link-code">Your code: <b>${esc(myCode)}</b> <button class="mini" data-act="partyCopy" data-code="${esc(myCode)}">copy</button></div>
     <div class="party-list">${rows}</div>
@@ -334,8 +353,24 @@ function renderParty() {
     <div class="modal-btns"><button class="btn primary" data-act="partySendOpen" ${players.length ? "" : "disabled"}>Send an item…</button><button class="btn" data-act="partyRefresh">Refresh</button></div>
     <button class="btn danger" data-act="partyLeave" style="width:100%;margin-top:10px">Leave party</button>`);
 }
+function partyRowsHtml(ch) {
+  const myCode = ch.link && ch.link.code;
+  const others = ((ch.party && ch.party.roster) || []).filter((mem) => mem.code !== myCode);
+  if (!others.length) return `<p class="muted small">Just you so far — share your code or connect to a teammate.</p>`;
+  return others.map((mem) => {
+    if (mem.role === "dm") return `<div class="party-row"><span class="party-name">${esc(mem.name || "DM")}</span><span class="party-hp muted">DM</span></div>`;
+    const L = _partyLive[mem.code];
+    const hp = L && L.hpMax != null ? `${L.hpCur != null ? L.hpCur : "?"}/${L.hpMax}${L.hpTemp ? " +" + L.hpTemp : ""} HP${L.ac ? " · AC " + L.ac : ""}` : "—";
+    const form = L && L.form ? `<div class="party-cond muted small">as ${esc(L.form.name)}: ${L.form.hpCur != null ? L.form.hpCur : "?"}/${L.form.hpMax} HP${L.form.ac ? " · AC " + L.form.ac : ""}</div>` : "";
+    const conds = L && L.conditions && L.conditions.length ? `<div class="party-cond muted small">${L.conditions.map((c) => esc(c.name || c)).join(", ")}</div>` : "";
+    return `<div class="party-row"><span class="party-name">${esc((L && L.name) || mem.name || "Adventurer")}${form}${conds}</span><span class="party-hp">${hp}</span></div>`;
+  }).join("");
+}
+function partyUpdateList(ch) { const el = document.querySelector("#modal .party-list"); if (el) el.innerHTML = partyRowsHtml(ch); }
 actions.partyOpen = async () => {
-  const ch = Store.active(); GROUP.ensureLink(ch); renderParty();
+  const ch = Store.active(); GROUP.ensureLink(ch);
+  if (!ch.party) await GROUP.peek(ch); // a teammate may already have connected with my code
+  renderParty();
   if (ch.party) { await GROUP.sync(ch); await partyRefreshLive(ch); renderParty(); }
 };
 actions.partyConnectGo = async () => {

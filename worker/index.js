@@ -139,6 +139,9 @@ export default {
         return json({ members: await memberList(code) });
       }
       if (b.op === "sync") { await ensureNode(code, b.name, b.role); return json({ members: await memberList(code) }); }
+      // read-only: "has anyone connected to MY code?" — lets a player whose code was entered by a
+      // teammate find out they're in a party, without writing anything (free-tier save budget)
+      if (b.op === "peek") return json({ members: await memberList(code) });
       if (b.op === "leave") {
         const n = await getN(code);
         if (n) { const g = await getG(n.groupId); if (g) { g.codes = g.codes.filter((x) => x !== code); if (g.codes.length) await env.LINKS.put(gKey(n.groupId), JSON.stringify(g), TTL); else await env.LINKS.delete(gKey(n.groupId)); } await env.LINKS.delete(nKey(code)); }
