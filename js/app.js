@@ -2458,9 +2458,11 @@ async function dmRefreshPartyLevels() {
   for (const p of camp.players || []) {
     try {
       const s = await LINK.fetchSnapshot(p.code); if (!s) continue;
-      const lvl = (s.level || 0) + (s.multiclass || []).reduce((t, m) => t + (m.level || 0), 0);
+      const v = s._view || {}; // the always-shared name card (works even with identity sharing off)
+      const lvl = v.level || ((s.level || 0) + (s.multiclass || []).reduce((t, m) => t + (m.level || 0), 0));
       if (lvl && lvl !== p.level) { p.level = lvl; changed = true; }
-      if (s.edition && s.edition !== p.edition) { p.edition = s.edition; changed = true; }
+      const ed = v.ed || s.edition;
+      if (ed && ed !== p.edition) { p.edition = ed; changed = true; }
       // a quick look at who they are, for the roster (class, race, HP, AC)
       const look = { cls: (s.multiclass || []).length ? [s.cls, ...s.multiclass.map((m) => m.cls)].join("/") : s.cls, race: s.race && s.race.name || "", hp: s.combat ? s.combat.hpCur : null, hpMax: s.combat ? s.combat.hpMax : null, ac: dmComputeAC(s) || null };
       for (const k in look) if (look[k] != null && look[k] !== p[k]) { p[k] = look[k]; changed = true; }
@@ -2654,8 +2656,8 @@ actions.dmSetEd = (el) => { const camp = DM.cur(); if (!camp) return; camp.editi
 actions.dmToggle = (el) => { const k = el.dataset.key; DM.settings[k] = !dmOn(k); DM.save(); actions.dmSettings(); render(); };
 
 /* --- encounters (prep) --- */
-actions.dmNewEncounter = () => { const e = { id: Gx.uid(), name: "", monsters: [] }; DM.encounters.push(e); DM._editId = e.id; DM.save(); ui.screen = "dmEdit"; render(); };
-actions.dmEditEncounter = (el) => { DM._editId = el.dataset.id; ui.screen = "dmEdit"; render(); };
+actions.dmNewEncounter = () => { const e = { id: Gx.uid(), name: "", monsters: [] }; DM.encounters.push(e); DM._editId = e.id; DM.save(); ui.screen = "dmEdit"; render(); dmRefreshPartyLevels(); };
+actions.dmEditEncounter = (el) => { DM._editId = el.dataset.id; ui.screen = "dmEdit"; render(); dmRefreshPartyLevels(); };
 actions.dmEncName = (el) => { const e = DM.encounters.find((x) => x.id === DM._editId); if (e) { e.name = el.value; DM.save(); } };
 actions.dmEncDone = () => { const e = DM.encounters.find((x) => x.id === DM._editId); if (e && !e.name.trim() && !e.monsters.length) DM.encounters = DM.encounters.filter((x) => x.id !== e.id); DM.save(); ui.screen = "dm"; render(); };
 actions.dmEncDelete = (el) => { const id = el.dataset.id; confirmDelete("Delete this encounter?", () => { DM.encounters = DM.encounters.filter((x) => x.id !== id); DM.save(); ui.screen = "dm"; render(); }); };
@@ -2904,16 +2906,18 @@ actions.dmAddPlayerGo = async () => {
    table into one party, and the roster auto-fills from the group's player members. ---- */
 function dmGroupCode(camp) { camp = camp || DM.cur(); if (!camp) return null; if (!camp.dmCode) { camp.dmCode = genCode(); DM.save(); } return camp.dmCode; }
 function dmMergePartyMembers(camp, members) {
-  if (!camp || !members) return false; let changed = false;
+  if (!camp || !members) return false; let changed = false, added = false;
   members.forEach((mem) => {
     const code = normLinkCode(mem.code);
     if (mem.role === "dm" || !code) return;
     // compare normalised codes, so a mistyped "abcd2345" from an older version can't add a ghost twin
     const ex = camp.players.find((p) => normLinkCode(p.code) === code);
     if (ex) { if (mem.name && ex.name !== mem.name) { ex.name = mem.name; changed = true; } }
-    else { camp.players.push({ id: "pl" + Gx.uid(), name: mem.name || "Player", code, fromParty: true }); changed = true; }
+    else { camp.players.push({ id: "pl" + Gx.uid(), name: mem.name || "Player", code, fromParty: true }); changed = true; added = true; }
   });
   if (changed) DM.save();
+  // a new player: fetch their level/class/HP straight away, so encounter difficulty can rate the party
+  if (added && camp === DM.cur()) dmRefreshPartyLevels();
   return changed;
 }
 async function dmConnectToPlayer(code) {
@@ -2933,6 +2937,8 @@ async function dmPartyAutoSync() {
   const camp = DM.cur(); if (!camp || !window.GROUP) return;
   try {
     const r = await GROUP.req({ op: "sync", code: dmGroupCode(camp), name: "DM · " + camp.name, role: "dm" });
+    // someone who just joined may not have uploaded their sheet yet — keep looking until we know every level
+    if ((camp.players || []).some((p) => !p.level)) dmRefreshPartyLevels();
     if (r && r.members && dmMergePartyMembers(camp, r.members)) {
       const busy = $("#modal") || (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName));
       if (!busy) render();

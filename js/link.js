@@ -63,7 +63,7 @@ LINK.viewOf = function (ch) {
   // the concentration spell's NAME (hand-added spells only live on this device, so the DM can't look them up)
   const cid = ch.spells && ch.spells.concentratingOn;
   let conc = null; if (cid) { try { const sp = typeof findSpell === "function" ? findSpell(ch, cid) : null; conc = (sp && sp.name) || "a spell"; } catch (e) { conc = "a spell"; } }
-  return { name: ch.name, ac, form: f ? { name: f.name, hpCur: f.hps ? f.hps[0] : null, hpMax: f.hpMax, ac: f.ac } : null, conc, slots, pact, insp: !!(ch.combat && ch.combat.inspiration) };
+  return { name: ch.name, ac, form: f ? { name: f.name, hpCur: f.hps ? f.hps[0] : null, hpMax: f.hpMax, ac: f.ac } : null, conc, slots, pact, insp: !!(ch.combat && ch.combat.inspiration), level: (() => { try { return Calc.totalLevel(ch); } catch (e) { return null; } })(), ed: ch.edition };
 };
 
 LINK.mergePayload = function (ch, payload) {

@@ -47,13 +47,16 @@ actions.speciesOpen = async (el) => {
     <h3 class="sec">Your own (homebrew)</h3>
     <div id="cl-own" class="cl-list"></div>
     <div class="cl-own-btns"><button class="mini" data-act="clOwnFeat">+ trait</button><button class="mini" data-act="clOwnTrk">+ tracker</button></div>
-    <div class="modal-btns"><button class="btn" data-act="closeModal">Cancel</button><button class="btn primary" data-act="speciesSave">Save</button></div>`,
+    <div class="modal-btns">${create ? `<button class="btn" data-act="speciesSkip">Skip traits</button>` : `<button class="btn" data-act="closeModal">Cancel</button>`}<button class="btn primary" data-act="speciesSave">Save</button></div>`,
     (wrap) => {
       checklistWire(wrap, ch);
       if (pre) { const sel = wrap.querySelector("#sp-pick"); sel.value = pre; actions.speciesPick(sel); }
     },
     // new character: on to the class features whether the race was saved or skipped
-    create ? () => { actions._spCreate = false; setTimeout(() => actions.classChecklist({ dataset: { create: "1" } }), 0); } : null);
+    // (closing with ✕ or a tap outside keeps the race's pre-ticked traits — the player already chose
+    //  this race on the New character screen; only "Skip traits" leaves them off)
+    create ? () => { if (!actions._spDone) actions.speciesSave(); actions._spCreate = false; setTimeout(() => actions.classChecklist({ dataset: { create: "1" } }), 0); } : null);
+  actions._spDone = false;
 };
 
 actions.speciesPick = (el) => {
@@ -97,7 +100,9 @@ actions.speciesPick = (el) => {
       <label class="cl-chk"><input type="checkbox" class="cl-on" ${t.ok ? "checked" : ""}><span><b>${esc(t.n)}</b> <em class="cl-tag">${t.max === "prof" ? "uses = proficiency bonus" : t.max + " use" + (t.max === 1 ? "" : "s")} · ${t.reset} rest${t.from ? ` · from level ${t.from}` : ""}</em></span></label></div>`).join("")}</div>` : ""}`;
 };
 
+actions.speciesSkip = () => { actions._spDone = true; closeModal(); };
 actions.speciesSave = () => {
+  actions._spDone = true;
   const ch = Store.active(); const ed = ch.edition === "2024" ? "2024" : "2014";
   const sp = actions._sp || { name: "", traits: [], trackers: [], speed: null, asi: {} };
   const name = ($("#sp-name").value || "").trim() || sp.name;
