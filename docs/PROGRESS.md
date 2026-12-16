@@ -314,3 +314,8 @@ Verified in Chromium (local copy + harness): Hill Dwarf Cleric 2014 (HP 30, +1/l
 - New character: Type in / Standard array (swap) / Point buy (27) / Roll 4d6 drop lowest.
 - Ammo counter on ammunition weapons (−1/+1/set/recover half); items can require attunement (bonuses only while attuned, max 3; Artificer 4/5/6).
 - "Link with another player" hidden (`SHEET_LINKING = false`); existing links keep syncing. Joining is now "Join your DM's campaign" (⋯ menu + ⚑ chip on Combat tab); DM add-player menu lists the party first; empty fight offers "Add the party".
+
+## v103–v104 (2026-12-16)
+- v103: full new-player + new-DM run-through (35 steps, two browsers, all passing). Fixed: closing the race popup with ✕ during creation dropped race traits ("Skip traits" now opts out); encounter difficulty now rates newly joined players (level/edition on the always-shared `_view` card; DM refetches missing levels); DM party-code help points to "⚑ Join campaign".
+- v104: new DM campaigns default to 2024 rules (2014 still selectable; existing campaigns unchanged).
+- Test scripts live in the session scratchpad (tfull.mjs, crawl.mjs) — not in the repo.

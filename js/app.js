@@ -2608,13 +2608,13 @@ actions.dmOpenCampaign = (el) => { DM.currentId = el.dataset.id; DM.save(); ui.s
 actions.dmNewCampaign = () => {
   modal("New campaign", `
     <label class="fld"><span>Campaign name</span><input id="dmc-cname" placeholder="e.g. Curse of Strahd" autocomplete="off"></label>
-    <label class="fld"><span>Rules</span><select id="dmc-ed"><option value="2014">2014 rules (difficulty: Easy → Deadly)</option><option value="2024">2024 rules (difficulty: Low → High)</option></select></label>
+    <label class="fld"><span>Rules</span><select id="dmc-ed"><option value="2024" selected>2024 rules (difficulty: Low → High)</option><option value="2014">2014 rules (difficulty: Easy → Deadly)</option></select></label>
     <p class="muted small">Used for the encounter difficulty. You can change it later in the campaign's DM features.</p>
     <div class="modal-btns"><button class="btn" data-act="closeModal">Cancel</button><button class="btn primary" data-act="dmNewCampaignGo">Create</button></div>`, () => { const i = $("#dmc-cname"); if (i) i.focus(); });
 };
 actions.dmNewCampaignGo = () => {
   const name = ($("#dmc-cname") ? $("#dmc-cname").value : "").trim() || "My campaign";
-  const c = DM.newCampaign(name); c.edition = $("#dmc-ed") ? $("#dmc-ed").value : "2014"; DM.campaigns.push(c); DM.currentId = c.id; DM.save(); closeModal(); ui.screen = "dm"; render();
+  const c = DM.newCampaign(name); c.edition = $("#dmc-ed") ? $("#dmc-ed").value : "2024"; DM.campaigns.push(c); DM.currentId = c.id; DM.save(); closeModal(); ui.screen = "dm"; render();
   dmPartyAutoSync(); // register the party code as the DM's straight away (else players who join first see a nameless "Adventurer")
 };
 actions.dmCampaignMenu = (el) => {
