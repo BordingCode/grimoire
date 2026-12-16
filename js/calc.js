@@ -173,7 +173,8 @@ const Calc = {
       else if (info.caster === "half") {
         // Artificer casts from level 1 (round up). Paladin/Ranger have no spells at level 1;
         // single-class rounds up from level 2, multiclass contributes floor(level/2).
-        if (c.cls === "Artificer") cl += Math.ceil(c.level / 2);
+        // 2024: Paladin/Ranger cast from level 1 and round up, single- or multiclass.
+        if (c.cls === "Artificer" || ch.edition === "2024") cl += Math.ceil(c.level / 2);
         else if (multi) cl += Math.floor(c.level / 2);
         else cl += c.level < 2 ? 0 : Math.ceil(c.level / 2);
       }

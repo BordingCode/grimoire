@@ -66,6 +66,19 @@ const DM_FEATURES = [
 ];
 function dmOn(key) { return DM.settings[key] !== false; } // default on
 
+// Base class spell lists (names only, no oath/subclass extras) for the classes the SRD data doesn't tag.
+const PALADIN_2014 = ["Bless", "Command", "Compelled Duel", "Cure Wounds", "Detect Evil and Good", "Detect Magic", "Detect Poison and Disease", "Divine Favor", "Heroism", "Protection from Evil and Good", "Purify Food and Drink", "Searing Smite", "Shield of Faith", "Thunderous Smite", "Wrathful Smite",
+  "Aid", "Branding Smite", "Find Steed", "Lesser Restoration", "Locate Object", "Magic Weapon", "Protection from Poison", "Zone of Truth",
+  "Aura of Vitality", "Blinding Smite", "Create Food and Water", "Crusader's Mantle", "Daylight", "Dispel Magic", "Elemental Weapon", "Magic Circle", "Remove Curse", "Revivify",
+  "Aura of Life", "Aura of Purity", "Banishment", "Death Ward", "Locate Creature", "Staggering Smite",
+  "Banishing Smite", "Circle of Power", "Destructive Wave", "Dispel Evil and Good", "Geas", "Raise Dead"];
+const ARTIFICER_SPELLS = ["Acid Splash", "Booming Blade", "Create Bonfire", "Dancing Lights", "Fire Bolt", "Frostbite", "Green-Flame Blade", "Guidance", "Light", "Lightning Lure", "Mage Hand", "Magic Stone", "Mending", "Message", "Poison Spray", "Prestidigitation", "Ray of Frost", "Resistance", "Shocking Grasp", "Spare the Dying", "Sword Burst", "Thorn Whip", "Thunderclap",
+  "Absorb Elements", "Alarm", "Catapult", "Cure Wounds", "Detect Magic", "Disguise Self", "Expeditious Retreat", "Faerie Fire", "False Life", "Feather Fall", "Grease", "Identify", "Jump", "Longstrider", "Purify Food and Drink", "Sanctuary", "Snare", "Tasha's Caustic Brew",
+  "Aid", "Alter Self", "Arcane Lock", "Blur", "Continual Flame", "Darkvision", "Enhance Ability", "Enlarge/Reduce", "Heat Metal", "Invisibility", "Lesser Restoration", "Levitate", "Magic Mouth", "Magic Weapon", "Protection from Poison", "Pyrotechnics", "Rope Trick", "See Invisibility", "Skywrite", "Spider Climb", "Web",
+  "Ashardalon's Stride", "Blink", "Catnap", "Create Food and Water", "Dispel Magic", "Elemental Weapon", "Flame Arrows", "Fly", "Glyph of Warding", "Haste", "Intellect Fortress", "Protection from Energy", "Revivify", "Tiny Servant", "Water Breathing", "Water Walk",
+  "Arcane Eye", "Elemental Bane", "Fabricate", "Freedom of Movement", "Leomund's Secret Chest", "Secret Chest", "Mordenkainen's Faithful Hound", "Faithful Hound", "Mordenkainen's Private Sanctum", "Private Sanctum", "Otiluke's Resilient Sphere", "Resilient Sphere", "Stone Shape", "Stoneskin", "Summon Construct",
+  "Animate Objects", "Bigby's Hand", "Arcane Hand", "Creation", "Greater Restoration", "Skill Empowerment", "Transmute Rock", "Wall of Stone"];
+
 async function loadSpells() {
   const [a, b, idx, sl, ci] = await Promise.all([
     fetch("data/spells-2014.json?v=92").then((r) => r.json()),
@@ -76,16 +89,13 @@ async function loadSpells() {
   ]);
   Grimoire.summonLib = mergeCreatureForms(sl || []); // bundled SRD creature stat library (full stats); shapechangers = one entry with forms
   Grimoire.creatureIndex = ci || [];    // non-SRD creature names -> greyed look-up stubs in the picker
-  // The bundled SRD data is missing class tags for Paladin (and Artificer), and lists
-  // only one class on many spells. Merge in the fuller class lists from the index so
-  // multiclass casters (e.g. Paladin) get a correct class list.
-  const idxClasses = {};
-  (idx || []).forEach((s) => { idxClasses[s.name.toLowerCase()] = s.classes || []; });
-  const enrich = (arr) => arr.forEach((sp) => {
-    const ic = idxClasses[sp.name.toLowerCase()];
-    if (ic && ic.length) sp.classes = [...new Set([...(sp.classes || []), ...ic])];
-  });
-  enrich(a); enrich(b);
+  // The bundled 2014 SRD data has no Paladin tags, and neither edition tags Artificer.
+  // Add exactly those base class lists. (The look-up index also tags oath/domain/patron
+  // spells, e.g. Moonbeam as "Paladin" — merging it wholesale put subclass spells on
+  // every class list, so only these fixed base lists are added.)
+  const addTag = (arr, cls, names) => { const set = new Set(names.map((n) => n.toLowerCase())); arr.forEach((sp) => { if (set.has(sp.name.toLowerCase()) && !(sp.classes || []).includes(cls)) sp.classes = [...(sp.classes || []), cls]; }); };
+  addTag(a, "Paladin", PALADIN_2014);
+  addTag(a, "Artificer", ARTIFICER_SPELLS); addTag(b, "Artificer", ARTIFICER_SPELLS);
   Grimoire.spells["2014"] = a; Grimoire.spells["2024"] = b;
   Grimoire.spellIndex = idx || [];   // factual name index powering the non-SRD stubs in "All spells"
   try { Grimoire.themes = await fetch("data/themes.json?v=47").then((r) => r.json()); } catch (e) { Grimoire.themes = null; }
@@ -1419,14 +1429,14 @@ function hpAfter(ch, prev, dmg) {
   }
   if (prev === 0) {
     if (dmg <= 0) return false;
-    if (dmg >= max) { toast("Massive damage at 0 HP (≥ your max HP) — that's instant death.", 6000); return false; }
+    if (dmg >= max) { c.death.fail = 3; toast("Massive damage at 0 HP (≥ your max HP) — that's instant death. (Undo with the ✗ marks if your table plays it differently.)", 8000); return false; }
     c.death.fail = Math.min(3, (c.death.fail || 0) + 1);
     toast(c.death.fail >= 3 ? "Third failed death save — your character dies." : `Hit at 0 HP: 1 failed death save (${c.death.fail}/3). A critical hit counts as 2 — tap another ✗.`, 6000);
     return false;
   }
   // just dropped to 0
   const over = dmg - prev;
-  if (dmg > 0 && over >= max) { toast(`Massive damage: ${over} left over ≥ your max HP — instant death.`, 6000); }
+  const massive = dmg > 0 && over >= max;
   const re = (ch.resources || []).find((r) => /relentless endurance/i.test(r.name) && r.used < r.max);
   if (re && dmg > 0 && over < max) {
     actions._relentless = re.id;
@@ -1435,6 +1445,8 @@ function hpAfter(ch, prev, dmg) {
     return false;
   }
   goDown(ch);
+  // massive damage: the damage left over after 0 HP is at least your max HP → instant death
+  if (massive) { c.death.fail = 3; toast(`Massive damage: ${over} left over after 0 HP ≥ your max HP (${max}) — instant death. (Clear the ✗ marks if your table plays it differently.)`, 8000); }
   return false;
 }
 /* Rage (Barbarian): using the Rage tracker turns on ch.combat.raging — a chip on the Combat tab,
