@@ -1,3 +1,7 @@
+/* an item's bonuses count while it's equipped — and, if it needs attunement, attuned */
+function itemOn(it) { return !!(it && it.equipped && (!it.attune || it.attuned)); }
+/* attunement slots: 3 (Artificer 4/5/6 at levels 10/14/18) */
+function attuneMax(ch) { const a = (typeof Calc !== "undefined" ? Calc.classList(ch) : []).find((c) => c.cls === "Artificer"); const l = a ? a.level : 0; return l >= 18 ? 6 : l >= 14 ? 5 : l >= 10 ? 4 : 3; }
 /* Grimoire — derived stats. Every function checks ch.overrides[key] first so a
    player can pin any value (magic items, odd builds) — research showed the #1
    auto-calc complaint is it being WRONG with no way to fix it.
@@ -24,7 +28,7 @@ const Calc = {
     for (const f of (ch.features || [])) for (const b of (f.bonuses || [])) {
       if (b.target === target) sum += (+b.value || 0);
     }
-    for (const it of (ch.inventory || [])) if (it.equipped) for (const b of (it.bonuses || [])) {
+    for (const it of (ch.inventory || [])) if (itemOn(it)) for (const b of (it.bonuses || [])) {
       if (b.target === target) sum += (+b.value || 0);
     }
     return sum;
@@ -38,7 +42,7 @@ const Calc = {
     for (const f of (ch.features || [])) for (const t of (f.adv || [])) {
       if (t === target || (wild && t === wild)) out.push(f.name);
     }
-    for (const it of (ch.inventory || [])) if (it.equipped) for (const t of (it.adv || [])) {
+    for (const it of (ch.inventory || [])) if (itemOn(it)) for (const t of (it.adv || [])) {
       if (t === target || (wild && t === wild)) out.push(it.name);
     }
     // Rage: advantage on Strength checks and saves (same in 2014 and 2024)
@@ -133,7 +137,7 @@ const Calc = {
       else if (mode === "con") auto += this.abilityMod(ch, "con");   // e.g. Loxodon 12 + Con
     }
     const shield = ch.combat.shield ? 2 : 0;
-    const gear = (ch.inventory || []).filter((i) => i.equipped).reduce((s, i) => s + (+i.acBonus || 0), 0);
+    const gear = (ch.inventory || []).filter(itemOn).reduce((s, i) => s + (+i.acBonus || 0), 0);
     // the Shield spell (+5 until the start of your next turn) sits on top of any override
     return ov(ch, "ac", auto + shield + gear + this.featBonus(ch, "ac")) + (ch.combat.shieldSpell ? 5 : 0);
   },

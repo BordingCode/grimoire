@@ -305,3 +305,12 @@ Mathias picked P1 items 2–5 + edition mixing, creation, level-up, rage/exhaust
 - **Exhaustion levels 1–6**: chip with −/+, adding it again raises the level; per-edition effect line; speed applied (2014 halved/0, 2024 −5 ft/level), 2014 level 4 halves max HP; long rest −1.
 - **DM**: Next/Prev skip defeated monsters & custom foes (PCs at 0 keep their turn for death saves); removing the current combatant passes the turn on instead of resetting to round 1 (`dmStep`).
 Verified in Chromium (local copy + harness): Hill Dwarf Cleric 2014 (HP 30, +1/level on level-up, ✕-close, undo, CON 16→18 = +4), Draconic Sorcerer 2014 (AC 15, HP 23) and 2024 (AC 15, HP 23, prepared 6, 2024 lists), Half-Orc Barbarian (rage chip/damage/adv, Relentless → 1 HP, Unconscious, fail on hit at 0, heal resets, exhaustion 2 → speed 15, long rest → 1), 2024 Ranger (5/5 hit dice back, prepared 6 at L5), DM turn skipping. 0 console errors.
+
+## v102 (2026-12-16)
+- Tablet/desktop (≥900px): two-pane sheet (chosen tab + Combat, or Stats when Combat is chosen; right pane sticky), centred screens, DM fight cards in 2 columns, centred modals.
+- Turn order on players' phones: DM tracker POSTs /turns {codes, fight} after real changes (sig compare, 600 ms debounce); worker fans out to one SQLite Durable Object `Seat` per player link code (no KV writes); player polls GET /turns/CODE every 4 s in a fight, 12 s otherwise; banner above the tab bar + "Your turn!" toast/vibrate; DM feature toggle "turns". Names only, never monster HP.
+- Print / save as PDF (⋯ menu): `printSheetHtml` → #print-sheet, @media print hides the app.
+- (Heroic) Inspiration chip on Combat; 2024 Human gets it on long rest; shown on DM card (`_view.insp`).
+- New character: Type in / Standard array (swap) / Point buy (27) / Roll 4d6 drop lowest.
+- Ammo counter on ammunition weapons (−1/+1/set/recover half); items can require attunement (bonuses only while attuned, max 3; Artificer 4/5/6).
+- "Link with another player" hidden (`SHEET_LINKING = false`); existing links keep syncing. Joining is now "Join your DM's campaign" (⋯ menu + ⚑ chip on Combat tab); DM add-player menu lists the party first; empty fight offers "Add the party".

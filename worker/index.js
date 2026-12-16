@@ -20,6 +20,36 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === "/" || url.pathname === "/health") return json({ ok: true, service: "grimoire-sync" });
 
+    // ---- turn order for players' phones (v102). Lives in a Durable Object "seat" per player link code,
+    // NOT in KV — a fight changes every turn and KV's free tier only allows ~1000 saves a day.
+    // DM: POST /turns { codes:[player link codes], fight:{round, order:[{n, code?, cur, down}]} | null }
+    //     → each player's seat gets its own copy with "me" marked and the codes removed.
+    // Player: GET /turns/CODE → { fight, at } (fight null = no fight running).
+    if (url.pathname === "/turns" && req.method === "POST") {
+      if (!env.SEATS) return json({ error: "not_configured" }, 503);
+      const b = await req.json().catch(() => null);
+      if (!b || !Array.isArray(b.codes)) return json({ error: "bad_request" }, 400);
+      const codes = [...new Set(b.codes.map((c) => String(c).toUpperCase()).filter((c) => /^[A-Z0-9-]{4,40}$/.test(c)))].slice(0, 12);
+      const f = b.fight && Array.isArray(b.fight.order) ? b.fight : null;
+      const at = new Date().toISOString();
+      await Promise.all(codes.map((code) => {
+        const view = f ? {
+          name: String(f.name || "").slice(0, 60), round: f.round | 0,
+          order: f.order.slice(0, 60).map((o) => ({ n: String(o.n || "?").slice(0, 40), pc: !!o.pc, cur: !!o.cur, down: !!o.down, me: !!o.code && String(o.code).toUpperCase() === code })),
+        } : null;
+        const stub = env.SEATS.get(env.SEATS.idFromName(code));
+        return stub.fetch("https://seat/put", { method: "POST", body: JSON.stringify({ fight: view, at }) }).catch(() => null);
+      }));
+      return json({ ok: true, seats: codes.length });
+    }
+    const tm = url.pathname.match(/^\/turns\/([A-Za-z0-9-]{4,40})$/);
+    if (tm && req.method === "GET") {
+      if (!env.SEATS) return json({ fight: null, at: null });
+      const stub = env.SEATS.get(env.SEATS.idFromName(tm[1].toUpperCase()));
+      const r = await stub.fetch("https://seat/get");
+      return json(await r.json());
+    }
+
     // ---- party item transfer: one record per party code { members:{id:name}, inbox:{id:[{from,item,at}]} } ----
     const pm = url.pathname.match(/^\/party\/([A-Za-z0-9-]{4,40})$/);
     if (pm) {
@@ -256,3 +286,19 @@ export default {
     return json({ error: "method_not_allowed" }, 405);
   },
 };
+
+/* One player's "seat": the latest turn order the DM sent them. Kept in memory and in the object's
+   own storage (free-tier SQLite Durable Object), so a restart doesn't lose it. */
+export class Seat {
+  constructor(ctx) { this.ctx = ctx; this.data = null; }
+  async fetch(req) {
+    const u = new URL(req.url);
+    if (u.pathname === "/put") {
+      this.data = await req.json();
+      await this.ctx.storage.put("d", this.data);
+      return new Response("ok");
+    }
+    if (!this.data) this.data = (await this.ctx.storage.get("d")) || { fight: null, at: null };
+    return new Response(JSON.stringify(this.data), { headers: { "Content-Type": "application/json" } });
+  }
+}

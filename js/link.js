@@ -63,7 +63,7 @@ LINK.viewOf = function (ch) {
   // the concentration spell's NAME (hand-added spells only live on this device, so the DM can't look them up)
   const cid = ch.spells && ch.spells.concentratingOn;
   let conc = null; if (cid) { try { const sp = typeof findSpell === "function" ? findSpell(ch, cid) : null; conc = (sp && sp.name) || "a spell"; } catch (e) { conc = "a spell"; } }
-  return { name: ch.name, ac, form: f ? { name: f.name, hpCur: f.hps ? f.hps[0] : null, hpMax: f.hpMax, ac: f.ac } : null, conc, slots, pact };
+  return { name: ch.name, ac, form: f ? { name: f.name, hpCur: f.hps ? f.hps[0] : null, hpMax: f.hpMax, ac: f.ac } : null, conc, slots, pact, insp: !!(ch.combat && ch.combat.inspiration) };
 };
 
 LINK.mergePayload = function (ch, payload) {
@@ -149,7 +149,7 @@ LINK.FAST_GAP = 15000;   // …but never more than one fast upload per 15 s
 LINK._dmSent = {};       // charId -> dmSig at our last upload
 LINK.dmSig = function (ch) {
   const v = LINK.viewOf(ch), c = ch.combat || {};
-  return JSON.stringify([ch.name, c.hpCur, c.hpMax, c.hpTemp, (ch.conditions || []).map((x) => x.name || x), v.ac, v.form, v.conc, v.slots, v.pact]);
+  return JSON.stringify([ch.name, c.hpCur, c.hpMax, c.hpTemp, (ch.conditions || []).map((x) => x.name || x), v.ac, v.form, v.conc, v.slots, v.pact, v.insp]);
 };
 LINK.schedulePush = function (ch) {
   if (!ch || !ch.link || LINK._merging) return;
@@ -188,6 +188,61 @@ LINK.afterBoot = function () {
   });
   window.addEventListener("pagehide", () => { if (LINK._pending.size) LINK.flushPush(); });
 };
+
+/* ---- turn order from the DM (v102): poll this character's "seat" on the sync server.
+   Every 4 s while a fight is running, every 12 s otherwise; only while the app is visible and the
+   character has a link code (that's how the DM adds a player to a fight). Reads only — no saves used. */
+const TURNS = {
+  data: null, timer: null,
+  code() { const ch = Store.active && Store.active(); return ch && ch.link && ch.link.code ? ch.link.code.toUpperCase() : null; },
+  fightFor(ch) { const d = TURNS.data; return d && d.fight && ch && ch.link && d.code === String(ch.link.code).toUpperCase() ? d.fight : null; },
+  schedule(ms) { clearTimeout(TURNS.timer); TURNS.timer = setTimeout(TURNS.poll, ms != null ? ms : (TURNS.data && TURNS.data.fight ? 4000 : 12000)); },
+  async poll() {
+    const code = TURNS.code();
+    if (!code || document.visibilityState !== "visible") { if (!code && TURNS.data) { TURNS.data = null; TURNS.redraw(); } return TURNS.schedule(); }
+    try { const r = await fetch(`${LINK.WORKER}/turns/${encodeURIComponent(code)}`, { cache: "no-store" }); if (r.ok) TURNS.apply(await r.json(), code); } catch (e) {}
+    TURNS.schedule();
+  },
+  apply(d, code) {
+    let f = d && d.fight; if (f && d.at && Date.now() - Date.parse(d.at) > 6 * 3600e3) f = null; // a fight left running overnight
+    const prev = TURNS.data && TURNS.data.code === code ? TURNS.data.fight : null;
+    TURNS.data = { fight: f || null, code };
+    const meNow = f && f.order.some((o) => o.cur && o.me), wasMe = prev && prev.order.some((o) => o.cur && o.me);
+    if (meNow && !(wasMe && prev.round === f.round)) {
+      toast("⚔ <b>Your turn!</b>", 4000);
+      try { navigator.vibrate && navigator.vibrate([140, 70, 140]); } catch (e) {}
+    }
+    if (JSON.stringify(prev) !== JSON.stringify(f || null)) TURNS.redraw();
+  },
+  redraw() {
+    const el = document.getElementById("turn-banner");
+    if (el && typeof ui !== "undefined" && ui.screen === "sheet") { el.outerHTML = turnBanner(Store.active()); document.body.classList.toggle("has-turns", !!TURNS.fightFor(Store.active())); }
+    const m = document.querySelector("#modal .turn-list"); if (m) m.outerHTML = turnListHtml(TURNS.fightFor(Store.active()));
+  },
+  afterBoot() {
+    TURNS.schedule(1500);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") TURNS.schedule(300); });
+  },
+};
+window.TURNS = TURNS;
+// the slim bar above the tab bar: round, whose turn, who's next
+function turnBanner(ch) {
+  const f = TURNS.fightFor(ch);
+  document.body.classList.toggle("has-turns", !!f);
+  if (!f) return `<div id="turn-banner" hidden></div>`;
+  const i = f.order.findIndex((o) => o.cur), cur = f.order[i];
+  let next = null; for (let k = 1; k <= f.order.length && i >= 0; k++) { const o = f.order[(i + k) % f.order.length]; if (!o.down || o.pc) { next = o; break; } }
+  const mine = cur && cur.me;
+  return `<button id="turn-banner" class="turn-banner ${mine ? "mine" : ""}" data-act="turnsOpen">
+    <span class="tb-round">R${f.round}</span>
+    <span class="tb-now">${mine ? "<b>Your turn!</b>" : `${esc(cur ? cur.n : "—")}’s turn`}</span>
+    ${next && !mine ? `<span class="tb-next">${next.me ? "<b>you're next</b>" : "next: " + esc(next.n)}</span>` : ""}
+  </button>`;
+}
+function turnListHtml(f) {
+  if (!f) return `<div class="turn-list"><p class="muted">The fight is over.</p></div>`;
+  return `<div class="turn-list"><p class="muted small">${esc(f.name || "Fight")} · round ${f.round}</p><ol>${f.order.map((o) => `<li class="${o.cur ? "cur" : ""} ${o.down ? "down" : ""} ${o.me ? "me" : ""} ${o.pc ? "pc" : ""}">${o.cur ? "▸ " : ""}${esc(o.n)}${o.me ? " (you)" : ""}${o.down ? (o.pc ? " — down" : " — defeated") : ""}</li>`).join("")}</ol></div>`;
+}
 
 function relTime(iso) {
   if (!iso) return "never";
@@ -351,19 +406,19 @@ function renderParty() {
   const ch = Store.active();
   const myCode = GROUP.ensureLink(ch);
   if (!ch.party) {
-    modal("Campaign party", `
-      <p class="muted small">Connect with your group so everyone sees each other's <b>live HP</b> — and your DM can reach the whole party. Connect to <b>any one</b> teammate (or your DM); you'll all be merged into one party automatically.</p>
-      <div class="link-code">Your code: <b>${esc(myCode)}</b> <button class="mini" data-act="partyCopy" data-code="${esc(myCode)}">copy</button></div>
-      <p class="muted small">Share your code, or enter a teammate's / your DM's:</p>
-      <div class="join-row"><input id="party-join" placeholder="CODE e.g. ABCD-2345" maxlength="9"><button class="btn primary" data-act="partyConnectGo">Connect</button></div>`);
+    modal("Join your DM's campaign", `
+      <p>Type the <b>party code</b> your DM shows on their campaign screen:</p>
+      <div class="join-row"><input id="party-join" placeholder="e.g. ABCD-2345" maxlength="9" autocapitalize="characters" autocomplete="off"><button class="btn primary" data-act="partyConnectGo">Join</button></div>
+      <p class="muted small">Then your DM sees your live HP, AC and spell slots, can send you items, and you see whose turn it is in fights. A teammate's code works too — everyone ends up in one party.</p>
+      <details class="party-mycode"><summary>Or give someone your code</summary><div class="link-code">Your code: <b>${esc(myCode)}</b> <button class="mini" data-act="partyCopy" data-code="${esc(myCode)}">copy</button></div></details>`, () => { const i = $("#party-join"); if (i) i.focus(); });
     return;
   }
   const players = (ch.party.roster || []).filter((mem) => mem.code !== myCode && mem.role !== "dm");
   const rows = partyRowsHtml(ch);
-  modal("Campaign party", `
+  modal("Your party", `
     <div class="link-code">Your code: <b>${esc(myCode)}</b> <button class="mini" data-act="partyCopy" data-code="${esc(myCode)}">copy</button></div>
     <div class="party-list">${rows}</div>
-    <div class="join-row"><input id="party-join" placeholder="connect another code" maxlength="9"><button class="btn" data-act="partyConnectGo">Connect</button></div>
+    <div class="join-row"><input id="party-join" placeholder="add a party code" maxlength="9" autocapitalize="characters" autocomplete="off"><button class="btn" data-act="partyConnectGo">Join</button></div>
     <div class="modal-btns"><button class="btn primary" data-act="partySendOpen" ${players.length ? "" : "disabled"}>Send an item…</button><button class="btn" data-act="partyRefresh">Refresh</button></div>
     <button class="btn danger" data-act="partyLeave" style="width:100%;margin-top:10px">Leave party</button>`);
 }
@@ -395,7 +450,7 @@ actions.partyConnectGo = async () => {
   toast("Connecting…");
   const r = await GROUP.connect(ch, other);
   if (!r) { toast("Couldn't reach the party server."); return; }
-  await partyRefreshLive(ch); renderParty(); toast("Connected to your party.");
+  await partyRefreshLive(ch); renderParty(); toast(r.members && r.members.some((m) => m.role === "dm") ? "Joined — your DM can see you now." : "Connected to your party.");
 };
 actions.partyCopy = (el) => { const c = el.dataset.code; if (navigator.clipboard) navigator.clipboard.writeText(c).then(() => toast("Code copied.")); else toast(c); };
 actions.partyRefresh = async () => { const ch = Store.active(); await GROUP.sync(ch); await partyRefreshLive(ch); renderParty(); };

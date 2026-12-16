@@ -39,7 +39,7 @@ const DM = {
       this.campaigns = [c]; this.currentId = c.id; this.save();
     } else { this.campaigns = []; this.currentId = null; }
   },
-  save() { localStorage.setItem(this.KEY, JSON.stringify({ campaigns: this.campaigns, currentId: this.currentId, homebrew: this.homebrew })); if (window.BACKUP) BACKUP.schedule(); },
+  save() { localStorage.setItem(this.KEY, JSON.stringify({ campaigns: this.campaigns, currentId: this.currentId, homebrew: this.homebrew })); if (window.BACKUP) BACKUP.schedule(); if (typeof dmTurnsSync === "function") dmTurnsSync(); },
   // put the DM's homebrew monsters into the shared creature library (picker, encounters, stat blocks)
   syncHomebrew() {
     if (!Grimoire.summonLib) return;
@@ -63,9 +63,15 @@ const DM_FEATURES = [
   { key: "statblock", label: "Stat block on tap", note: "tap a monster for its full block" },
   { key: "ac", label: "Show AC", note: "display each combatant's armor class" },
   { key: "slots", label: "Spell slots", note: "show linked players' spell slots left" },
+  { key: "turns", label: "Turn order on players' phones", note: "linked players see whose turn it is (names only, no monster HP)" },
 ];
 function dmOn(key) { return DM.settings[key] !== false; } // default on
 
+/* Sharing one character between two sheets (HP/abilities synced) is switched off for now — the menu
+   entry is hidden. The code stays: existing links keep syncing, and the same link code is what the
+   party, the DM and turn order use. Set to true to bring the "Link with another player" screen back. */
+const SHEET_LINKING = false;
+function abNewRedraw() { const box = $("#ab-new"); if (box) box.innerHTML = abNewHtml(); }
 // Base class spell lists (names only, no oath/subclass extras) for the classes the SRD data doesn't tag.
 const PALADIN_2014 = ["Bless", "Command", "Compelled Duel", "Cure Wounds", "Detect Evil and Good", "Detect Magic", "Detect Poison and Disease", "Divine Favor", "Heroism", "Protection from Evil and Good", "Purify Food and Drink", "Searing Smite", "Shield of Faith", "Thunderous Smite", "Wrathful Smite",
   "Aid", "Branding Smite", "Find Steed", "Lesser Restoration", "Locate Object", "Magic Weapon", "Protection from Poison", "Zone of Truth",
@@ -166,7 +172,7 @@ function downscaleImage(img, max = 320) {
 /* ===================================================================== */
 const actions = {
   goHome() { ui.screen = "home"; render(); },
-  goNew() { ui.screen = "new"; render(); },
+  goNew() { ui.screen = "new"; ui.newAb = null; render(); },
   goParty() { ui.screen = "party"; render(); },
   async forceUpdate() {
     if (!confirm("Reload a fresh copy of the app? This clears the cached app files and reloads. Your characters are KEPT.")) return;
@@ -192,7 +198,8 @@ const actions = {
       cls: get("f-cls").value,
       level: parseInt(get("f-lvl").value, 10) || 1,
     });
-    RULES.ABILITIES.forEach((a) => (ch.abilities[a] = parseInt(get("f-" + a).value, 10) || 10));
+    RULES.ABILITIES.forEach((a) => (ch.abilities[a] = parseInt((get("f-" + a) || {}).value, 10) || 10)); // no boxes yet (Roll not tapped) → 10s
+    ui.newAb = null;
     // sensible starting HP: max die + con at lvl1, average after
     const die = (RULES.CLASSES[ch.cls] || {}).hitDie || 8;
     const con = Calc.abilityMod(ch, "con");
@@ -210,6 +217,29 @@ const actions = {
   },
   newClsChange(el) { const sub = $("#f-sub"); if (sub) sub.innerHTML = newSubOptions(el.value, $("#f-ed").value); },
   // 2014 and 2024 have different races and subclasses — rebuild both lists, keeping a pick that still exists
+  // ability-score helpers on the New character screen (see abNewHtml in views.js)
+  abMode(el) {
+    const st = abNewState(); st.mode = el.dataset.mode;
+    if (st.mode === "point") st.vals = Object.fromEntries(RULES.ABILITIES.map((a) => [a, 8]));
+    if (st.mode === "array") { st.pool = STD_ARRAY.slice(); st.slot = Object.fromEntries(RULES.ABILITIES.map((a, i) => [a, i])); }
+    if (st.mode === "roll") { st.pool = null; st.slot = null; }
+    if (st.mode === "type") st.vals = Object.fromEntries(RULES.ABILITIES.map((a) => [a, 10]));
+    abNewRedraw();
+  },
+  abStep(el) { const st = abNewState(); const a = el.dataset.ab; const v = Math.max(8, Math.min(15, st.vals[a] + (+el.dataset.d))); const old = st.vals[a]; st.vals[a] = v; if (pointBuySpent(st.vals) > 27) st.vals[a] = old; abNewRedraw(); },
+  abType(el) { const st = abNewState(); st.vals[el.dataset.ab] = parseInt(el.value, 10) || 10; },
+  abPick(el) {
+    // choosing a slot another ability holds swaps the two, so each value is used exactly once
+    const st = abNewState(); const a = el.dataset.ab; const i = +el.selectedOptions[0].dataset.i;
+    const other = RULES.ABILITIES.find((x) => x !== a && st.slot[x] === i);
+    if (other) st.slot[other] = st.slot[a];
+    st.slot[a] = i; abNewRedraw();
+  },
+  abRoll() {
+    const st = abNewState(); const d6 = () => 1 + Math.floor(Math.random() * 6);
+    st.pool = Array.from({ length: 6 }, () => { const r = [d6(), d6(), d6(), d6()].sort((x, y) => x - y); return r[1] + r[2] + r[3]; }).sort((x, y) => y - x);
+    st.slot = Object.fromEntries(RULES.ABILITIES.map((a, i) => [a, i])); st.mode = "roll"; abNewRedraw();
+  },
   newEdChange(el) {
     const ed = el.value, race = $("#f-race"), sub = $("#f-sub");
     if (race) { const v = race.value; race.innerHTML = newRaceOptions(ed); if ([...race.options].some((o) => o.value === v)) race.value = v; }
@@ -318,6 +348,9 @@ const actions = {
     ch.spells.pact.used = 0;
     (ch.resources || []).forEach((r) => (r.used = 0));
     ch.spells.concentratingOn = null;
+    // 2024 Human (Resourceful): Heroic Inspiration every long rest
+    const resourceful = ch.edition === "2024" && /^human\b/i.test((ch.race && ch.race.name) || "") && !c.inspiration;
+    if (resourceful) c.inspiration = true;
     commit(); if (window.LINK) LINK.schedulePush(ch);
 
     const lines = [];
@@ -334,6 +367,7 @@ const actions = {
     if (before.concentratingOn) { const sp = findSpell(ch, before.concentratingOn); lines.push(`Concentration on <b>${esc(sp ? sp.name : "a spell")}</b> ended.`); }
     if (exhBefore) lines.push(exhBefore > 1 ? `<b>Exhaustion</b> ${exhBefore} → ${exhBefore - 1}.` : `<b>Exhaustion</b> gone.`);
     if (wasRaging) lines.push(`Rage ended.`);
+    if (resourceful) lines.push(`<b>Heroic Inspiration</b> gained (Resourceful).`);
 
     modal("Long rest", `
       <p>Eight hours pass. ${ch.name ? esc(ch.name) : "Your character"} wakes rested.</p>
@@ -544,11 +578,21 @@ const actions = {
       .filter((b) => b.target && b.value !== "" && b.value != null && !isNaN(+b.value))
       .map((b) => ({ target: b.target, value: +b.value }));
     const adv = [...new Set(actions._itemAdv.filter(Boolean))];
-    const data = { name, qty: +cap.qty || 1, equipped: !!cap.equipped, notes: (cap.notes || "").trim(), bonuses, adv };
+    const notes = (cap.notes || "").trim();
+    const data = { name, qty: +cap.qty || 1, equipped: !!cap.equipped, notes, bonuses, adv, attune: !!cap.attune };
+    if (!data.attune) data.attuned = false;
     if (!ch[list]) ch[list] = [];
     const ed = actions._itemEditId ? ch[list].find((x) => x.id === actions._itemEditId) : null;
     if (ed) Object.assign(ed, data); else ch[list].push({ id: Gx.uid(), acBonus: 0, ...data });
     actions._itemEditId = null; actions._itemBonuses = []; actions._itemAdv = []; actions._itemList = null; closeModal(); commit();
+  },
+  attuneToggle(el) {
+    const ch = Store.active(); const it = (ch.inventory || []).find((x) => x.id === el.dataset.id); if (!it) return;
+    if (!it.attuned) {
+      const n = (ch.inventory || []).filter((x) => x.attuned).length, max = attuneMax(ch);
+      if (n >= max) { toast(`You're already attuned to ${n} items (max ${max}). End attunement to one first.`, 5000); return; }
+      it.attuned = true; commit(); toast(`Attuned to ${esc(it.name)}.${it.equipped ? "" : " Equip it too for its bonuses."}`);
+    } else { it.attuned = false; commit(); toast(`Attunement to ${esc(it.name)} ended.`); }
   },
   equip(el) { const ch = Store.active(); const list = el.dataset.list || "inventory"; const it = (ch[list] || []).find((x) => x.id === el.dataset.id); if (it) { it.equipped = !it.equipped; commit(); } },
   itemDel(el) { const ch = Store.active(); const list = el.dataset.list || "inventory"; ch[list] = (ch[list] || []).filter((x) => x.id !== el.dataset.id); closeModal(); commit(); toast("Item deleted."); },
@@ -575,7 +619,9 @@ const actions = {
   weaponDel(el) { const ch = Store.active(); ch.weapons.splice(+el.dataset.i, 1); closeModal(); commit(); toast("Weapon deleted."); },
   weaponSave() {
     const ch = Store.active(); const name = $("#wp-name").value.trim(); if (!name) { toast("Name required."); return; }
-    const data = { name, damageType: $("#wp-type").value.trim(), notes: $("#wp-notes").value.trim() };
+    const ammoV = $("#wp-ammo") ? $("#wp-ammo").value.trim() : "";
+    const data = { name, damageType: $("#wp-type").value.trim(), notes: $("#wp-notes").value.trim(), ammo: ammoV === "" ? null : Math.max(0, parseInt(ammoV, 10) || 0), ammoName: $("#wp-ammoname") ? $("#wp-ammoname").value.trim() : "" };
+    if (data.ammo == null) data.ammoSpent = 0;
     if (actions._wpnMode === "auto") { data.auto = wpnAutoRead(); const n = weaponNumbers(ch, data.auto); data.atk = n.atk; data.damage = n.damage; }
     else { data.auto = null; data.atk = $("#wp-atk").value.trim(); data.damage = $("#wp-dmg").value.trim(); }
     if (actions._wpnEditIdx != null && ch.weapons[actions._wpnEditIdx]) Object.assign(ch.weapons[actions._wpnEditIdx], data);
@@ -624,12 +670,13 @@ const actions = {
       </div>
       <div class="menu-group">
         <h4 class="menu-h">At the table</h4>
-        <button class="btn ${killsOn ? "primary" : "ghost"}" data-act="toggleKills">Kill count: ${killsOn ? "shown" : "hidden"}</button>
-        <button class="btn ghost" data-act="partyOpen">Campaign party — live HP &amp; items${ch.party ? " (joined)" : ""}</button>
-        <button class="btn ghost" data-act="linkOpen">${ch.link ? "Linked — manage sharing" : "Link with another player"}</button>
+        <button class="btn ghost" data-act="partyOpen">${ch.party ? "Your party — live HP &amp; items" : "Join your DM's campaign"}</button>
+        ${SHEET_LINKING ? `<button class="btn ghost" data-act="linkOpen">${ch.link ? "Linked — manage sharing" : "Link with another player"}</button>` : ""}
+        <button class="btn ghost" data-act="toggleKills">Kill count on Notes tab: ${killsOn ? "on" : "off"}</button>
       </div>
       <div class="menu-group">
         <h4 class="menu-h">Backup</h4>
+        <button class="btn ghost" data-act="printSheet">Print / save as PDF</button>
         <button class="btn ghost" data-act="exportChar">Export character (backup / share)</button>
         <button class="btn danger" data-act="deleteChar">Delete character</button>
       </div>`);
@@ -1243,12 +1290,12 @@ function itemForm(it, listKey) {
   actions._itemList = listKey || "inventory";
   actions._itemBonuses = it && it.bonuses ? it.bonuses.map((b) => ({ target: b.target, value: b.value })) : [];
   actions._itemAdv = it && it.adv ? [...it.adv] : [];
-  renderItemForm(it ? { name: it.name, qty: it.qty, equipped: it.equipped, notes: it.notes } : { name: "", qty: 1, equipped: false, notes: "" });
+  renderItemForm(it ? { name: it.name, qty: it.qty, equipped: it.equipped, notes: it.notes, attune: it.attune } : { name: "", qty: 1, equipped: false, notes: "", attune: false });
 }
 function itemCapture() {
   const cap = captureBonusAdvRows();
   actions._itemBonuses = cap.bonuses; actions._itemAdv = cap.adv;
-  return { name: $("#it-name") ? $("#it-name").value : "", qty: $("#it-qty") ? $("#it-qty").value : 1, equipped: $("#it-eq") ? $("#it-eq").checked : false, notes: $("#it-notes") ? $("#it-notes").value : "" };
+  return { name: $("#it-name") ? $("#it-name").value : "", qty: $("#it-qty") ? $("#it-qty").value : 1, equipped: $("#it-eq") ? $("#it-eq").checked : false, notes: $("#it-notes") ? $("#it-notes").value : "", attune: $("#it-att") ? $("#it-att").checked : false };
 }
 function renderItemForm(d) {
   modal(actions._itemEditId ? "Edit item" : "Add item", `
@@ -1258,6 +1305,7 @@ function renderItemForm(d) {
       <label class="fld"><span>Quantity</span><input id="it-qty" type="number" min="1" value="${d.qty || 1}"></label>
       <label class="chk it-eq-chk"><input type="checkbox" id="it-eq" ${d.equipped ? "checked" : ""}> Equipped</label>
     </div>
+    <label class="chk"><input type="checkbox" id="it-att" ${d.attune || /requires attunement/i.test(d.notes || "") ? "checked" : ""}> Requires attunement <em class="muted small">(bonuses only work while attuned; max ${attuneMax(Store.active())})</em></label>
     <label class="fld"><span>Notes / description</span><textarea id="it-notes" rows="3" placeholder="what it does, rarity, attunement…">${esc(d.notes || "")}</textarea></label>
     <p class="muted small">Bonuses &amp; advantage below apply only while the item is <b>equipped</b> (e.g. Cloak of Protection: +1 AC, +1 all saves).</p>
     <h3 class="sec">Auto bonuses</h3>
@@ -1348,6 +1396,10 @@ function weaponForm(w, idx) {
     <input type="hidden" id="wp-props" value="${esc(A.props || "")}">
     <label class="fld"><span>Damage type</span><input id="wp-type" placeholder="slashing, fire…" value="${w ? esc(w.damageType) : ""}"></label>
     <label class="fld"><span>Notes (properties, range)</span><input id="wp-notes" placeholder="versatile, finesse, 20/60 ft…" value="${w ? esc(w.notes) : ""}"></label>
+    <div class="grid2">
+      <label class="fld"><span>Ammo left <em class="muted small">(blank = don't count)</em></span><input id="wp-ammo" type="number" min="0" inputmode="numeric" value="${w && w.ammo != null ? w.ammo : ""}"></label>
+      <label class="fld"><span>Ammo name</span><input id="wp-ammoname" placeholder="Arrows, Bolts…" value="${w && w.ammoName ? esc(w.ammoName) : ""}"></label>
+    </div>
     <div class="modal-btns"><button class="btn primary" data-act="weaponSave">${w ? "Save" : "Add"}</button></div>`, (wrap) => {
       actions._wpnMode = mode;
       const upd = () => { const p = $("#wp-preview"); if (!p) return; const n = weaponNumbers(ch, wpnAutoRead()); p.innerHTML = `→ <b>${sign(n.atk)}</b> to hit · <b>${esc(n.damage)}</b> damage`; };
@@ -1580,6 +1632,82 @@ function spendSlot(lvl) {
   commit();
   toast(`Cast — spent ${what}.${extra}`);
 }
+/* (Heroic) Inspiration: one tap to gain it, one tap to spend it (reroll any one die you roll, keep the new roll).
+   You can only have one at a time. Shared with the DM via _view.insp. */
+actions.inspToggle = () => {
+  const ch = Store.active(); const c = ch.combat; const nm = ch.edition === "2024" ? "Heroic Inspiration" : "Inspiration";
+  if (c.inspiration) {
+    c.inspiration = false; commit();
+    toast(`${nm} spent — ${ch.edition === "2024" ? "reroll one die you just rolled and use the new roll" : "take advantage on that roll"}. <button class="toast-btn" data-act="inspUndo">Undo</button>`, 6000);
+  } else { c.inspiration = true; commit(); toast(`${nm} gained ✦ — you can hold one at a time.`); }
+  if (window.LINK) LINK.schedulePush(ch);
+};
+actions.inspUndo = () => { const ch = Store.active(); ch.combat.inspiration = true; commit(); if (window.LINK) LINK.schedulePush(ch); toast("Inspiration back."); };
+/* ammunition on ranged weapons: −1 per shot, +1, tap the number to set it; "recover" gives back half of
+   what was shot since the last recover (the rule for finding ammo after a fight) */
+const ammoW = (el) => (Store.active().weapons || []).find((w) => w.id === el.dataset.id);
+actions.ammoShoot = (el) => { const w = ammoW(el); if (!w || !(w.ammo > 0)) return; w.ammo -= 1; w.ammoSpent = (w.ammoSpent || 0) + 1; commit(); if (w.ammo === 0) toast(`Out of ${esc((w.ammoName || "ammo").toLowerCase())}!`); };
+actions.ammoAdd = (el) => { const w = ammoW(el); if (!w) return; w.ammo = (w.ammo || 0) + 1; commit(); };
+actions.ammoSet = (el) => { const w = ammoW(el); if (!w) return; amountPrompt(`${w.ammoName || "Ammo"} — ${w.name}`, "How many do you have?", (n) => { w.ammo = Math.max(0, n | 0); w.ammoSpent = 0; closeModal(); commit(); }); };
+actions.ammoRecover = (el) => { const w = ammoW(el); if (!w || !w.ammoSpent) return; const back = Math.floor(w.ammoSpent / 2); w.ammo = (w.ammo || 0) + back; w.ammoSpent = 0; commit(); toast(`Recovered ${back} ${esc((w.ammoName || "ammo").toLowerCase())} (half of what you shot).`); };
+/* ---- Print / save as PDF: a plain black-on-white sheet built from the same numbers as the app.
+   It's put in #print-sheet (only visible when printing, see @media print) and the phone's own
+   print dialog does the rest ("Save as PDF" on Android/iOS/desktop). ---- */
+function printSheetHtml(ch) {
+  const c = ch.combat, ab = RULES.ABILITIES, P = Calc.prof(ch);
+  const box = (n) => n > 0 ? `<span class="pr-boxes">${"☐".repeat(Math.min(n, 30))}</span>` : "";
+  const row = (l, v) => `<div class="pr-kv"><b>${v}</b><span>${l}</span></div>`;
+  const abil = ab.map((a) => `<div class="pr-ab"><span>${a.toUpperCase()}</span><b>${sign(Calc.abilityMod(ch, a))}</b><em>${ch.abilities[a]}</em></div>`).join("");
+  const saves = ab.map((a) => `<li>${ch.saveProf[a] ? "●" : "○"} ${sign(Calc.saveBonus(ch, a))} ${RULES.ABILITY_NAMES[a]}</li>`).join("");
+  const skills = Object.keys(RULES.SKILLS).map((k) => { const p = ch.skillProf[k] || 0; return `<li>${p === 2 ? "◉" : p ? "●" : "○"} ${sign(Calc.skillBonus(ch, k))} ${esc(k)} <em>${RULES.SKILLS[k].toUpperCase()}</em></li>`; }).join("");
+  const weapons = (ch.weapons || []).map((w) => `<tr><td>${esc(w.name)}</td><td>${w.atk !== "" && w.atk != null ? sign(+w.atk + Calc.featBonus(ch, "weaponAttack")) : "—"}</td><td>${esc(w.damage || "")} ${esc(w.damageType || "")}</td><td>${esc(w.notes || "")}${w.ammo != null ? ` · ${esc(w.ammoName || "ammo")}: ${w.ammo}` : ""}</td></tr>`).join("");
+  const res = (ch.resources || []).map((r) => `<li><b>${esc(r.name)}</b> ${box(r.max)} <em>${r.resetOn === "short" ? "short rest" : r.resetOn === "long" ? "long rest" : esc(r.resetOn || "")}</em></li>`).join("");
+  const feats = (ch.features || []).map((f) => `<div class="pr-feat"><b>${esc(f.name)}</b>${f.desc ? ` — ${esc(f.desc)}` : ""}</div>`).join("");
+  const profs = PROF_TOPICS.map((t) => { const l = profList(ch, t.key); return l.length ? `<div><b>${t.label}:</b> ${l.map(esc).join(", ")}</div>` : ""; }).join("");
+  // spells: everything prepared, known or granted by the subclass, by level
+  let spellsHtml = "";
+  if (Calc.isCaster(ch) || (ch.customSpells || []).length) {
+    const ids = new Set([...(ch.spells.prepared || []), ...(ch.spells.known || [])]);
+    const list = [...ids].map((id) => findSpell(ch, id)).filter(Boolean);
+    try { subclassSpells(ch).forEach((s) => { if (!list.some((x) => x.id === s.id)) list.push(s); }); } catch (e) {}
+    const slots = Calc.spellSlots(ch); const pact = Calc.pactMagic(ch);
+    const byL = {}; list.forEach((s) => (byL[s.level] = byL[s.level] || []).push(s));
+    const lv = Object.keys(byL).map(Number).sort((x, y) => x - y);
+    spellsHtml = `<h3>Spells</h3><div class="pr-row">${row("Save DC", Calc.spellSaveDC(ch))}${row("Spell attack", sign(Calc.spellAttack(ch)))}</div>
+      <div class="pr-slots">${[1, 2, 3, 4, 5, 6, 7, 8, 9].filter((i) => slots[i].max > 0).map((i) => `<span>L${i} ${box(slots[i].max)}</span>`).join("")}${pact && pact.max ? `<span>Pact (L${pact.level}) ${box(pact.max)}</span>` : ""}</div>
+      ${lv.map((l) => `<div class="pr-spl"><b>${l === 0 ? "Cantrips" : "Level " + l}:</b> ${byL[l].sort((x, y) => x.name.localeCompare(y.name)).map((s) => `${esc(s.name)}${s.concentration ? " <i>(C)</i>" : ""}${s.ritual ? " <i>(R)</i>" : ""}`).join(", ")}</div>`).join("") || '<p class="pr-muted">No spells prepared or known yet.</p>'}`;
+  }
+  const items = (ch.inventory || []).map((i) => `${esc(i.name)}${i.qty > 1 ? " ×" + i.qty : ""}${i.equipped ? " (equipped)" : ""}${i.attuned ? " ◆" : ""}`).join(", ");
+  const bag = (ch.bag || []).map((i) => `${esc(i.name)}${i.qty > 1 ? " ×" + i.qty : ""}`).join(", ");
+  const cur = ch.currency || {};
+  const coins = ["pp", "gp", "ep", "sp", "cp"].filter((k) => +cur[k]).map((k) => `${cur[k]} ${k.toUpperCase()}`).join(" · ");
+  const hd = Object.entries(Calc.hitDicePool(ch)).map(([d, n]) => `${n}d${d}`).join(" + ");
+  return `<div class="pr-page">
+    <header class="pr-head"><h1>${esc(ch.name)}</h1><p>${ch.race && ch.race.name ? esc(ch.race.name) + " · " : ""}${esc(classSummary(ch))}${ch.subclass ? " (" + esc(ch.subclass) + ")" : ""} · level ${Calc.totalLevel(ch)} · ${ch.edition} rules</p></header>
+    <div class="pr-row">${row("AC", Calc.armorClass(ch))}${row("Max HP", Calc.maxHP(ch))}${row("HP now", "<span class='pr-blank'></span>")}${row("Speed", Calc.speed(ch) + " ft")}${row("Initiative", sign(Calc.initiative(ch)))}${row("Proficiency", sign(P))}${row("Passive Perc.", Calc.passivePerception(ch))}${row("Hit dice", hd)}</div>
+    <div class="pr-abil">${abil}</div>
+    <div class="pr-cols"><div><h3>Saving throws</h3><ul class="pr-list">${saves}</ul><h3>Death saves</h3><p>Successes ☐☐☐ &nbsp; Failures ☐☐☐ &nbsp; ${ch.edition === "2024" ? "Heroic Inspiration" : "Inspiration"} ☐</p>${res ? `<h3>Trackers</h3><ul class="pr-list">${res}</ul>` : ""}</div>
+      <div><h3>Skills</h3><ul class="pr-list pr-skills">${skills}</ul><p class="pr-muted">● proficient · ◉ expertise</p></div></div>
+    ${weapons ? `<h3>Weapons &amp; attacks</h3><table class="pr-table"><tr><th>Name</th><th>Hit</th><th>Damage</th><th>Notes</th></tr>${weapons}</table>` : ""}
+    ${spellsHtml}
+    ${feats ? `<h3>Features &amp; traits</h3><div class="pr-feats">${feats}</div>` : ""}
+    ${profs ? `<h3>Proficiencies &amp; languages</h3><div class="pr-small">${profs}</div>` : ""}
+    <h3>Equipment</h3><div class="pr-small">${items || "—"}${bag ? `<br><b>Bag of Holding:</b> ${bag}` : ""}${coins ? `<br><b>Coins:</b> ${coins}` : ""}</div>
+    <footer class="pr-foot">Printed from Grimoire · ${new Date().toLocaleDateString()}</footer>
+  </div>`;
+}
+actions.printSheet = () => {
+  const ch = Store.active(); if (!ch) return;
+  closeModal();
+  let el = document.getElementById("print-sheet");
+  if (!el) { el = document.createElement("div"); el.id = "print-sheet"; document.body.appendChild(el); }
+  el.innerHTML = printSheetHtml(ch);
+  const prevTitle = document.title; document.title = (ch.name || "Character") + " — character sheet"; // the PDF's file name
+  const done = () => { document.title = prevTitle; window.removeEventListener("afterprint", done); };
+  window.addEventListener("afterprint", done);
+  setTimeout(() => { try { window.print(); } catch (e) { toast("This browser can't print — try Chrome or Safari."); } }, 60);
+};
+actions.turnsOpen = () => { modal("Turn order", turnListHtml(TURNS.fightFor(Store.active())) + `<p class="muted small">From your DM's tracker — updates by itself.</p>`); };
 // reaction: tap to mark it used; tap again when your turn starts (that also ends the Shield spell)
 actions.reactionToggle = () => { const c = Store.active().combat; if (c.reactionUsed) { c.reactionUsed = false; c.shieldSpell = false; } else c.reactionUsed = true; commit(); };
 actions.shieldEnd = () => { Store.active().combat.shieldSpell = false; commit(); };
@@ -2268,6 +2396,34 @@ function dmCbDown(cb) { return cb.hps.every((h) => h <= 0); }
 function dmCbHpNow(cb) { return cb.hps.reduce((t, h) => t + Math.max(0, h), 0); }
 function dmCbBloodied(cb) { return !dmCbDown(cb) && dmCbHpNow(cb) <= (cb.hpMax * cb.hps.length) / 2; }
 function dmActiveEnc() { return DM.active; }
+/* ---- turn order on players' phones: after any change to the running fight, send linked players
+   the order (names, whose turn, who's down — never monster HP) to their "seat" on the sync server
+   (POST /turns; Durable Objects, so no KV saves are used). Only sent when it actually changed. */
+const DM_TURNS = { sig: null, codes: [], timer: null };
+function dmTurnsPayload() {
+  const a = DM.active;
+  if (!a || !a.turnId || !dmOn("turns")) return null;
+  return { name: a.name || "Fight", round: a.round || 1, order: dmSorted(a).map((c) => ({
+    n: c.kind === "lair" ? "Lair action" : c.name + (c.hps && c.hps.length > 1 && c.hps.some((h) => h > 0) ? ` ×${c.hps.filter((h) => h > 0).length}` : ""),
+    pc: c.kind === "link" || c.kind === "char", code: c.kind === "link" ? (c.linkCode || "").toUpperCase() : undefined,
+    cur: c.id === a.turnId, down: c.kind !== "lair" && dmCbDown(c) })) };
+}
+function dmTurnsSync() {
+  if (typeof LINK === "undefined" || !LINK.WORKER) return;
+  const fight = dmTurnsPayload();
+  const now = fight ? fight.order.filter((o) => o.code).map((o) => o.code) : [];
+  const codes = [...new Set([...now, ...DM_TURNS.codes])]; // players who left the fight get "no fight"
+  if (!codes.length) { DM_TURNS.codes = []; return; }
+  const sig = JSON.stringify([fight, codes]);
+  if (sig === DM_TURNS.sig) return;
+  clearTimeout(DM_TURNS.timer);
+  DM_TURNS.timer = setTimeout(async () => {
+    try {
+      const r = await fetch(`${LINK.WORKER}/turns`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ codes, fight }) });
+      if (r.ok) { DM_TURNS.sig = sig; DM_TURNS.codes = now; }
+    } catch (e) { /* offline: the next change tries again */ }
+  }, 600);
+}
 function dmFindCb(id) { return DM.active && DM.active.combatants.find((c) => c.id === id); }
 /* HP undo/redo: a stack of snapshots (last 30 changes). A new change clears the redo stack. */
 const dmSnap = (cbs) => ({ list: [].concat(cbs).map((cb) => ({ id: cb.id, hps: cb.hps.slice(), hpTemp: cb.hpTemp })) });
@@ -2558,12 +2714,12 @@ actions.dmAddMonster = () => { DM._pickInto = "run"; dmOpenMonsterPick(); };
 actions.dmAddChar = () => {
   const list = Store.characters.map((c) => `<button class="btn ghost" data-act="dmAddCharGo" data-id="${esc(c.id)}">${esc(c.name)} <span class="muted small">${esc(classSummary(c))} · AC ${Calc.armorClass(c)} · ${Calc.maxHP(c)} HP</span></button>`).join("") || `<p class="muted small">No saved characters on this device.</p>`;
   const saved = (DM.players || []).map((p) => `<button class="btn ghost" data-act="dmAddSavedPlayer" data-id="${esc(p.id)}">${esc(p.name)} <span class="muted small">live HP/AC</span></button>`).join("");
-  modal("Add a character", `<div class="menu-list">${list}</div>
-    <h3 class="sec">Players who use the app</h3>
+  modal("Add a player", `<h3 class="sec">Your party <span class="muted small">— live HP/AC from their phones</span></h3>
     ${(DM.players || []).length > 1 ? `<button class="btn primary" data-act="dmAddParty">Add the whole party (${DM.players.length})</button>` : ""}
-    ${saved ? `<div class="menu-list">${saved}</div>` : ""}
-    <button class="btn ghost" data-act="dmAddLink">+ Add by link code (live HP/AC)</button>
-    <p class="muted small">For players who don't use the app, use “Add custom”.</p>`);
+    ${saved ? `<div class="menu-list">${saved}</div>` : `<p class="muted small">No players yet. They join by typing your <b>party code</b> (shown on the campaign screen) in their app — then they appear here.</p>`}
+    <button class="btn ghost" data-act="dmAddLink">+ Add a player by their code</button>
+    ${list ? `<h3 class="sec">Sheets on this phone</h3><div class="menu-list">${list}</div>` : ""}
+    <p class="muted small">For players without the app, use “Custom”.</p>`);
 };
 actions.dmAddSavedPlayer = async (el) => {
   const p = DM.players.find((x) => x.id === el.dataset.id); if (!p || !DM.active) return;
@@ -2617,6 +2773,7 @@ function dmApplyLink(cb, p) {
   cb.form = (p._view && p._view.form) || null; // Wild Shape / Polymorph form, shown on the card
   if (p.conditions) cb.conditions = p.conditions.map((c) => ({ name: c.name, rounds: c.rounds || null }));
   const v = p._view || {};
+  cb.insp = !!v.insp; // ✦ Heroic Inspiration on the DM card
   if ("conc" in v) { cb.conc = !!v.conc; cb.concSpell = v.conc || ""; } // name from the player's own sheet (works for hand-added spells)
   else if ("spells.concentratingOn" in p) { const id = p["spells.concentratingOn"]; cb.conc = !!id; cb.concSpell = id ? dmSpellName(id, p) : ""; } // older app versions
   cb.slots = Array.isArray(v.slots) ? v.slots : null; cb.pact = v.pact || null;
@@ -2632,7 +2789,7 @@ function dmLinkCombatant(p, code) {
 }
 actions.dmAddLink = () => {
   modal("Add a player by link code", `
-    <p class="muted small">Enter a player's link code (from their character's <b>Link with another player</b> screen). Pulls their live HP, AC &amp; conditions; refresh anytime. Read-only — it never changes their sheet.</p>
+    <p class="muted small">Enter a player's link code (players find it in their character's <b>⋯ menu → Join your DM's campaign</b> — or simply have them type your <b>party code</b> there). Pulls their live HP, AC &amp; conditions; refresh anytime. Read-only — it never changes their sheet.</p>
     <label class="fld"><span>Link code</span><input id="dm-link-code" placeholder="paste the code" autocapitalize="characters" autocomplete="off"></label>
     <div class="modal-btns"><button class="btn" data-act="closeModal">Cancel</button><button class="btn primary" data-act="dmAddLinkGo">Add</button></div>`, () => { const i = $("#dm-link-code"); if (i) i.focus(); });
 };
@@ -2724,7 +2881,7 @@ actions.dmGiveDraw = (el) => {
 /* ---- DM party roster: save players by link code so the DM can gift any time (not only mid-combat) ---- */
 actions.dmAddPlayer = () => {
   modal("Add a player", `
-    <p class="muted small">Save a player by their link code (from their character's <b>Link with another player</b> screen). They stay on your roster so you can hand them items, pictures &amp; drawings any time — no fight needed.</p>
+    <p class="muted small">Save a player by their link code (players find it in their character's <b>⋯ menu → Join your DM's campaign</b> — or simply have them type your <b>party code</b> there). They stay on your roster so you can hand them items, pictures &amp; drawings any time — no fight needed.</p>
     <label class="fld"><span>Link code</span><input id="dmp-code" placeholder="paste the code" autocapitalize="characters" autocomplete="off"></label>
     <div class="modal-btns"><button class="btn" data-act="closeModal">Cancel</button><button class="btn primary" data-act="dmAddPlayerGo">Add</button></div>`, () => { const i = $("#dmp-code"); if (i) i.focus(); });
 };
@@ -2977,7 +3134,7 @@ actions.dmAddMenu = () => {
   const a = DM.active; const lair = a && a.combatants.some((c) => c.kind === "lair");
   modal("Add to combat", `<div class="menu-list">
     <button class="btn ghost" data-act="dmAddMonster">Monster</button>
-    <button class="btn ghost" data-act="dmAddChar">Player character</button>
+    <button class="btn ghost" data-act="dmAddChar">Players</button>
     <button class="btn ghost" data-act="dmAddCustom">Custom (NPC / quick stats)</button>
     <button class="btn ghost" data-act="dmLairToggle">${lair ? "Remove lair actions" : "Lair actions (initiative 20)"}</button>
   </div>`);
@@ -3217,5 +3374,6 @@ if ("serviceWorker" in navigator) {
   if (Store.characters.length) askPersistentStorage();
   if (window.LINK) LINK.afterBoot();
   if (window.GROUP) GROUP.afterBoot();
+  if (window.TURNS) TURNS.afterBoot();
   if (window.GIFT) GIFT.afterBoot();
 })();

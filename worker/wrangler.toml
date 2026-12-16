@@ -9,3 +9,12 @@ compatibility_date = "2024-11-01"
 binding = "LINKS"
 id = "607fb02528244acb86c681de239bcaf3"
 # local `wrangler dev` simulates KV and ignores this id.
+
+# Turn order for players' phones: one small Durable Object per player link code (free plan: SQLite-backed).
+[[durable_objects.bindings]]
+name = "SEATS"
+class_name = "Seat"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Seat"]

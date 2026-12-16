@@ -143,6 +143,10 @@ const ADV_LABEL = Object.fromEntries(ADV_TARGETS);
 /* ===================================================================== */
 /*  SCREENS                                                              */
 /* ===================================================================== */
+// tablet / desktop width → two-pane sheet and roomier screens (re-rendered when it changes)
+const WIDE_MQ = window.matchMedia ? window.matchMedia("(min-width: 900px)") : null;
+function isWide() { return !!(WIDE_MQ && WIDE_MQ.matches); }
+if (WIDE_MQ && WIDE_MQ.addEventListener) WIDE_MQ.addEventListener("change", () => { if (ui.screen === "sheet" && !document.querySelector("#modal")) render(); });
 function render() {
   const app = $("#app");
   if (ui.screen === "home") app.innerHTML = viewHome();
@@ -185,8 +189,8 @@ function viewHome() {
         <button class="btn ghost" data-act="openDM">DM mode — encounters &amp; combat tracker</button>
         <button class="btn ghost" data-act="cloudBackup">☁ Back up &amp; restore (cloud)</button>
         <button class="btn ghost" data-act="importFile">Import from file</button>
-        <button class="btn ghost" data-act="forceUpdate">Update app (keeps characters)</button>
       </div>
+      <button class="linkish home-update" data-act="forceUpdate">Update app (keeps characters)</button>
     </div>`;
 }
 
@@ -253,12 +257,43 @@ function viewNew() {
       <label class="fld"><span>Class</span><select id="f-cls" data-act="newClsChange">${classes}</select></label>
       <label class="fld"><span>Subclass <em class="muted small">(optional)</em></span><select id="f-sub">${newSubOptions(Object.keys(RULES.CLASSES)[0], "2014")}</select></label>
       <label class="fld"><span>Level</span><input id="f-lvl" type="number" min="1" max="20" value="1"></label>
-      <fieldset class="abilities-new">
-        <legend>Ability scores</legend>
-        ${RULES.ABILITIES.map((a) => `<label class="ab"><span>${a.toUpperCase()}</span><input id="f-${a}" type="number" min="1" max="30" value="10"></label>`).join("")}
-      </fieldset>
+      <div id="ab-new">${abNewHtml()}</div>
       <button class="btn primary big" data-act="createChar">Create</button>
     </div>`;
+}
+
+/* ---- ability scores on the New character screen: type in / standard array / point buy / roll 4d6 ----
+   ui.newAb = { mode, pool (array/roll values), vals {str..cha} }. Inputs/selects keep the ids f-str… so
+   createChar reads them the same way in every mode. Race bonuses are added after Create (pre-ticked). */
+const STD_ARRAY = [15, 14, 13, 12, 10, 8];
+const PB_COST = { 8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9 };
+function pointBuySpent(vals) { return RULES.ABILITIES.reduce((t, a) => t + (PB_COST[vals[a]] ?? 99), 0); }
+function abNewState() {
+  if (!ui.newAb) ui.newAb = { mode: "type", pool: null, vals: Object.fromEntries(RULES.ABILITIES.map((a) => [a, 10])) };
+  return ui.newAb;
+}
+function abNewHtml() {
+  const st = abNewState();
+  const modes = [["type", "Type in"], ["array", "Standard array"], ["point", "Point buy"], ["roll", "Roll 4d6"]];
+  const seg = `<div class="ab-modes" role="group" aria-label="How to set ability scores">${modes.map(([k, l]) => `<button type="button" class="ab-mode ${st.mode === k ? "on" : ""}" data-act="abMode" data-mode="${k}">${l}</button>`).join("")}</div>`;
+  let cells, help = "";
+  if (st.mode === "point") {
+    const left = 27 - pointBuySpent(st.vals);
+    help = `<p class="ab-help"><b class="${left < 0 ? "bad" : ""}">${left}</b> of 27 points left · scores 8–15 · 14 costs 7, 15 costs 9</p>`;
+    cells = RULES.ABILITIES.map((a) => { const v = st.vals[a]; const nextCost = (PB_COST[v + 1] ?? 99) - PB_COST[v];
+      return `<div class="ab"><span>${a.toUpperCase()}</span><div class="pb-row"><button type="button" class="pb-b" data-act="abStep" data-ab="${a}" data-d="-1" ${v <= 8 ? "disabled" : ""} aria-label="lower ${a}">−</button><input id="f-${a}" type="number" value="${v}" readonly><button type="button" class="pb-b" data-act="abStep" data-ab="${a}" data-d="1" ${v >= 15 || nextCost > left ? "disabled" : ""} aria-label="raise ${a}">+</button></div></div>`; }).join("");
+  } else if (st.mode === "array" || (st.mode === "roll" && st.pool)) {
+    const pool = st.pool || STD_ARRAY;
+    help = st.mode === "array" ? `<p class="ab-help">Give each ability one of 15, 14, 13, 12, 10, 8 — picking a number another ability has swaps the two.</p>`
+      : `<p class="ab-help">You rolled <b>${pool.join(", ")}</b>. Swap them around like the standard array. <button type="button" class="linkish" data-act="abRoll">Roll again</button></p>`;
+    cells = RULES.ABILITIES.map((a) => `<label class="ab"><span>${a.toUpperCase()}</span><select id="f-${a}" data-act="abPick" data-ab="${a}">${pool.map((v, i) => `<option value="${v}" data-i="${i}" ${st.slot && st.slot[a] === i ? "selected" : ""}>${v}</option>`).join("")}</select></label>`).join("");
+  } else if (st.mode === "roll") {
+    help = `<p class="ab-help">Roll 4d6 six times, dropping the lowest die each time. Rolling real dice? Use “Type in”.</p><button type="button" class="btn" data-act="abRoll">🎲 Roll 4d6 ×6</button>`;
+    cells = "";
+  } else {
+    cells = RULES.ABILITIES.map((a) => `<label class="ab"><span>${a.toUpperCase()}</span><input id="f-${a}" type="number" min="1" max="30" value="${st.vals[a]}" data-act="abType" data-ab="${a}"></label>`).join("");
+  }
+  return `${seg}<fieldset class="abilities-new"><legend>Ability scores</legend>${help}${cells ? `<div class="ab-grid">${cells}</div>` : ""}</fieldset>`;
 }
 
 /* ---- Sheet (tabbed) ---- */
@@ -271,6 +306,11 @@ function viewSheet(ch) {
   else if (ui.tab === "spells") body = tabSpells(ch);
   else if (ui.tab === "gear") body = tabGear(ch);
   else if (ui.tab === "notes") body = tabNotes(ch);
+  // tablets / wide screens: two panes — the chosen tab on the left, Combat always on the right
+  // (Stats when Combat itself is chosen), like a full paper sheet
+  const wide = isWide();
+  const side = ui.tab === "combat" ? "stats" : "combat";
+  if (wide) body = `<div class="pane">${body}</div><div class="pane pane-2"><h2 class="pane-title">${side === "combat" ? "Combat" : "Stats"}</h2>${side === "combat" ? tabCombat(ch) : tabStats(ch)}</div>`;
   return `
     <header class="topbar sheet">
       <button class="back" data-act="goHome">‹</button>
@@ -280,8 +320,9 @@ function viewSheet(ch) {
       <button class="kebab" data-act="charMenu">⋯</button>
     </header>
     ${ui.reorder ? `<div class="arrange-banner">Arrange mode — drag the ⠿ handles to reorder. <button data-act="toggleReorder">Done</button></div>` : ""}
-    <div class="screen tabbed">${body}</div>
-    <nav class="tabbar">${tabs.map(([k, l]) => `<button class="tab ${ui.tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">${l}</button>`).join("")}</nav>`;
+    ${typeof turnBanner === "function" ? turnBanner(ch) : ""}
+    <div class="screen tabbed${wide ? " wide" : ""}">${body}</div>
+    <nav class="tabbar">${tabs.map(([k, l]) => `<button class="tab ${ui.tab === k ? "on" : wide && k === side ? "side" : ""}" data-act="tab" data-tab="${k}">${l}</button>`).join("")}</nav>`;
 }
 
 /* derived-value chip that opens an override editor on tap */
@@ -374,6 +415,7 @@ function tabCombat(ch) {
           <span class="wpn-sub">${atk != null ? sign(atk) + " to hit" : "—"}${w.damage ? ` · ${esc(w.damage)}${wDmgBon ? " " + sign(wDmgBon) : ""}${rageWeapon(ch, w) ? ` <b class="rage-dmg">${sign(rageDamage(ch))} rage</b>` : ""}${w.damageType ? " " + esc(w.damageType) : ""}` : ""}${w.notes ? ` · ${esc(w.notes)}` : ""}</span></span>
         <span class="wpn-go">›</span>
       </button>
+      ${usesAmmo(w) ? `<div class="ammo-row"><span class="ammo-l">${esc(w.ammoName || "Ammo")}</span>${w.ammo == null ? `<button class="mini" data-act="ammoSet" data-id="${esc(w.id)}">count it</button>` : `<button class="ammo-b" data-act="ammoShoot" data-id="${esc(w.id)}" ${w.ammo <= 0 ? "disabled" : ""} aria-label="use one">−1</button><button class="ammo-n ${w.ammo <= 0 ? "bad" : w.ammo <= 5 ? "low" : ""}" data-act="ammoSet" data-id="${esc(w.id)}" title="set how many">${w.ammo}</button><button class="ammo-b" data-act="ammoAdd" data-id="${esc(w.id)}" aria-label="add one">+1</button>${w.ammoSpent ? `<button class="mini" data-act="ammoRecover" data-id="${esc(w.id)}" title="after a fight you can find half of what you shot">recover ${Math.floor(w.ammoSpent / 2)}</button>` : ""}`}</div>` : ""}
     </div>`;
   }).join("") || `<span class="muted">none — add your weapons & attacks</span>`;
   const conc = ch.spells.concentratingOn ? (findSpell(ch, ch.spells.concentratingOn)?.name || "a spell") : null;
@@ -390,6 +432,8 @@ function tabCombat(ch) {
     </div>
     <div class="turn-row">
       <button class="react-chip ${c.reactionUsed ? "used" : ""}" data-act="reactionToggle">${c.reactionUsed ? "Reaction used — tap when your turn starts" : "Reaction ready"}</button>
+      <button class="party-chip ${ch.party ? "on" : ""}" data-act="partyOpen" title="${ch.party ? "your party" : "join your DM's campaign"}">${ch.party ? `⚑ Party${(ch.party.roster || []).length > 1 ? " · " + ((ch.party.roster || []).filter((m) => m.role !== "dm").length) : ""}` : "⚑ Join campaign"}</button>
+      <button class="insp-chip ${c.inspiration ? "on" : ""}" data-act="inspToggle" title="${ch.edition === "2024" ? "Heroic Inspiration" : "Inspiration"}">${c.inspiration ? "✦ " + (ch.edition === "2024" ? "Heroic Inspiration" : "Inspiration") : "✧ No inspiration"}</button>
       ${c.shieldSpell ? `<button class="shield-chip" data-act="shieldEnd" title="end the Shield spell">Shield +5 AC ✕</button>` : ""}
       ${c.raging ? `<span class="rage-wrap"><button class="rage-chip" data-act="rageInfo">RAGING ${sign(rageDamage(ch))} · resist B/P/S</button><button class="rage-x" data-act="rageEnd" aria-label="end rage">✕</button></span>` : ""}
     </div>
@@ -587,17 +631,21 @@ function itemRowsHtml(ch, items, listKey) {
     (it.adv || []).forEach((t) => tags.push(`ADV ${ADV_LABEL[t] || t}`));
     const carried = listKey === "inventory";
     const equip = carried ? `<button class="eq ${it.equipped ? "on" : ""}" data-act="equip" data-id="${it.id}" data-list="${listKey}" title="equipped — applies its bonuses">${it.equipped ? "✓" : ""}</button>` : "";
+    const off = carried && !itemOn(it);
+    const att = carried && it.attune ? `<button class="att-chip ${it.attuned ? "on" : ""}" data-act="attuneToggle" data-id="${it.id}" title="${it.attuned ? "attuned — tap to end attunement" : "needs attunement — tap to attune (short rest)"}">${it.attuned ? "◆ attuned" : "◇ attune"}</button>` : "";
     return `<div class="item" ${ui.reorder ? `data-sortid="${esc(it.id)}"` : ""}>${handle()}${equip}
       <div class="it-main">
-        <span class="it-name">${esc(it.name)}${it.qty > 1 ? ` ×${it.qty}` : ""}${carried && !it.equipped && tags.length ? ' <em class="it-off">(unequipped)</em>' : ""}</span>
-        ${tags.length ? `<span class="it-tags">${tags.map((t) => `<span class="it-tag${carried && !it.equipped ? " off" : ""}">${esc(t)}</span>`).join("")}</span>` : ""}
+        <span class="it-name">${esc(it.name)}${it.qty > 1 ? ` ×${it.qty}` : ""}${off && tags.length ? ` <em class="it-off">(${!it.equipped ? "unequipped" : "not attuned"})</em>` : ""}</span>
+        ${tags.length ? `<span class="it-tags">${tags.map((t) => `<span class="it-tag${off ? " off" : ""}">${esc(t)}</span>`).join("")}</span>` : ""}
         ${it.notes ? `<span class="it-notes muted small">${esc(it.notes)}</span>` : ""}
       </div>
-      ${carried && POTION_RE.test(it.name) ? `<button class="mini drink" data-act="drinkItem" data-id="${it.id}">Drink</button>` : ""}
+      ${att}${carried && POTION_RE.test(it.name) ? `<button class="mini drink" data-act="drinkItem" data-id="${it.id}">Drink</button>` : ""}
       <button class="opt-btn" data-act="itemOptions" data-id="${it.id}" data-list="${listKey}">⋯</button>
     </div>`;
   }).join("") || `<span class="muted">empty</span>`;
 }
+// ranged weapons with the Ammunition property (or any weapon you set an ammo count on)
+function usesAmmo(w) { return w.ammo != null || (w.auto && / a /.test(" " + (w.auto.props || "") + " ")); }
 function tabGear(ch) {
   const cur = ch.currency || { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0 };
   const coin = (k, l) => `<label class="coin"><span>${l}</span><input type="number" min="0" inputmode="numeric" data-bind="currency.${k}" value="${cur[k] || 0}"></label>`;
@@ -624,7 +672,7 @@ function tabGear(ch) {
     <p class="muted small">Pick your armor above. For <b>magic, natural or homebrew armor</b> choose “Custom” and type the base (e.g. 13 for Lizardfolk) and how Dex counts. Tick an item's box to <b>equip</b> it — its bonuses apply automatically (AC now ${Calc.armorClass(ch)}).</p>
     <h3 class="sec">Coins</h3>
     <div class="coins">${coin("pp", "PP")}${coin("gp", "GP")}${coin("ep", "EP")}${coin("sp", "SP")}${coin("cp", "CP")}</div>
-    <h3 class="sec">Inventory <span class="hdr-btns"><button class="mini" data-act="partyOpen">transfer</button><button class="mini" data-act="addItem">+ add</button></span></h3>
+    <h3 class="sec">Inventory${(ch.inventory || []).some((i) => i.attune) ? ` <span class="att-count ${(ch.inventory || []).filter((i) => i.attuned).length > attuneMax(ch) ? "bad" : ""}">◆ ${(ch.inventory || []).filter((i) => i.attuned).length}/${attuneMax(ch)} attuned</span>` : ""} <span class="hdr-btns"><button class="mini" data-act="partyOpen">transfer</button><button class="mini" data-act="addItem">+ add</button></span></h3>
     <div class="items" ${ui.reorder ? 'data-sortlist="inventory"' : ""}>${itemRowsHtml(ch, ch.inventory, "inventory")}</div>
     <h3 class="sec">Bag of Holding <button class="mini" data-act="addBagItem">+ add</button></h3>
     <div class="items" ${ui.reorder ? 'data-sortlist="bag"' : ""}>${itemRowsHtml(ch, ch.bag, "bag")}</div>`;
@@ -1021,7 +1069,9 @@ function dmDifficultyCard(monsters) {
 function viewDMRun() {
   const a = DM.active;
   if (!a) { ui.screen = "dm"; return viewDM(); }
-  const rows = dmSorted(a).map((cb) => dmCombatantRow(a, cb)).join("") || `<p class="muted pad">No combatants. Add monsters and the party, then tap each initiative.</p>`;
+  const rows = dmSorted(a).map((cb) => dmCombatantRow(a, cb)).join("") || `<div class="dm-empty"><p class="muted">No one in this fight yet.</p>
+    ${(DM.players || []).length ? `<button class="btn primary" data-act="dmAddParty">Add the party (${DM.players.length})</button>` : `<p class="muted small">Players join your campaign with your party code — then one tap adds them all here.</p>`}
+    <button class="btn" data-act="dmAddMonster">Add monsters</button></div>`;
   return `
     <header class="topbar">
       <button class="back" data-act="dmRunBack">‹</button>
@@ -1071,7 +1121,7 @@ function dmCombatantRow(a, cb) {
   return `<div class="dm-cb ${isTurn ? "on" : ""} ${gone ? "dead" : ""} ${down && !gone ? "dying" : ""}">
     <div class="dm-cb-head">
       <button class="dm-init" data-act="dmSetInit" data-id="${esc(cb.id)}" title="set initiative">${cb.init == null ? "—" : cb.init}</button>
-      <button class="dm-cb-name" ${canStat ? `data-act="dmStat" data-id="${esc(cb.id)}"` : "disabled"}>${esc(cb.name)}${group ? ` ×${cb.hps.filter((h) => h > 0).length}` : ""}${cb.kind === "link" ? ` <em class="dm-live">live</em>` : ""}${cb.kind === "link" && cb.form ? ` <em class="dm-form">as ${esc(cb.form.name)} ${cb.form.hpCur != null ? cb.form.hpCur : "?"}/${cb.form.hpMax}${cb.form.ac ? " · AC " + cb.form.ac : ""}</em>` : ""}${bloodied ? ` <em class="dm-bloodied">bloodied</em>` : ""}</button>
+      <button class="dm-cb-name" ${canStat ? `data-act="dmStat" data-id="${esc(cb.id)}"` : "disabled"}>${esc(cb.name)}${group ? ` ×${cb.hps.filter((h) => h > 0).length}` : ""}${cb.kind === "link" ? ` <em class="dm-live">live</em>` : ""}${cb.kind === "link" && cb.insp ? ` <em class="dm-insp" title="has inspiration">✦</em>` : ""}${cb.kind === "link" && cb.form ? ` <em class="dm-form">as ${esc(cb.form.name)} ${cb.form.hpCur != null ? cb.form.hpCur : "?"}/${cb.form.hpMax}${cb.form.ac ? " · AC " + cb.form.ac : ""}</em>` : ""}${bloodied ? ` <em class="dm-bloodied">bloodied</em>` : ""}</button>
       ${cb.kind === "link" ? `<button class="dm-refresh" data-act="dmRefreshLink" data-id="${esc(cb.id)}" title="refresh from link">↻</button>` : ""}
       ${dmOn("ac") ? `<span class="dm-ac">AC ${cb.ac}</span>` : ""}
       <button class="opt-btn" data-act="dmCbMenu" data-id="${esc(cb.id)}">⋯</button>
